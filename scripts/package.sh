@@ -31,7 +31,19 @@ for pair in CFBundleIdentifier=$id CFBundleName=Deskbuoy CFBundleExecutable=Desk
 done
 plutil -insert LSUIElement -bool true "$info"
 signer=("${(@f)$("$root/scripts/signing.sh")}")
-sign() { codesign --force --timestamp=none --keychain "$signer[1]" --sign "$signer[2]" "$@" 2>/dev/null; }
+# macOS 26 and older only find the certificate if its keychain is on the search list. Add it just for signing.
+lists=("${(@f)$(security list-keychains -d user | sed -E 's/^ *"//; s/"$//')}")
+lists=("${(@)lists:#$signer[1]}")
+restore() { security list-keychains -d user -s "$lists[@]"; }
+trap restore EXIT
+trap 'exit 1' INT TERM HUP
+security list-keychains -d user -s "$lists[@]" "$signer[1]"
+sign() {
+  local message
+  message=$(codesign --force --timestamp=none --keychain "$signer[1]" --sign "$signer[2]" "$@" 2>&1) && return
+  echo "Signing failed: $message"
+  exit 1
+}
 sign --identifier "$id.link" "$app/Contents/MacOS/DeskbuoyLink"
 sign "$app"
 codesign --verify --strict --deep "$app"
