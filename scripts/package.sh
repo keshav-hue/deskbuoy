@@ -19,7 +19,7 @@ mkdir -p "$out"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/web"
 cp "$root/host/.build/release/Deskbuoy" "$root/host/.build/DeskbuoyLink" "$app/Contents/MacOS/"
 strip -Sx "$app/Contents/MacOS/Deskbuoy"   # drops debug details such as folder names of this Mac
-cp "$root/host/Sources/Deskbuoy/web/"*.html "$app/Contents/Resources/web/"
+cp "$root/host/Sources/Deskbuoy/web/"* "$app/Contents/Resources/web/"
 cp "$root/assets/Deskbuoy.icns" "$app/Contents/Resources/"
 for file in LICENSE THIRD_PARTY_LICENSES; do [[ -f $root/$file ]] && cp "$root/$file" "$app/Contents/Resources/"; done
 

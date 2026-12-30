@@ -4,6 +4,7 @@ import Network
 
 /// One browser connection: a single HTTP request, or a WebSocket after an upgrade.
 final class Client {
+    private static let hostPattern = "^[A-Za-z0-9.:-]{1,253}$"
     private static let maxRequest = 16 * 1024
     private static let maxBody = 2 * 1024
     private static let maxMessage = 32 * 1024
@@ -17,6 +18,8 @@ final class Client {
     private var host = ""
     private var token = ""
     private var loggedOut = false
+    private var upload: Upload?
+    private var download: FileHandle?
     private var closed = false
     private var lastHeard = Date()
 
@@ -39,12 +42,17 @@ final class Client {
 
     func checkTimeout() {
         checkLogin()
+        // A logout also stops files that are on their way.
+        if upload != nil || download != nil, !server.sessions.isValid(token) || !Settings.load().files { return close() }
         if Date().timeIntervalSince(lastHeard) > (isWebSocket ? 20 : 10) { close() }
     }
 
     private func close() {
         guard !closed else { return }
         closed = true
+        endUpload()
+        try? download?.close()
+        download = nil
         if isWebSocket { log("#\(id) disconnected") }
         connection.cancel()
         server.remove(id)
@@ -56,9 +64,11 @@ final class Client {
             if let data, !data.isEmpty {
                 self.lastHeard = Date()
                 self.buffer.append(contentsOf: data)
-                if self.isWebSocket { self.readMessages() } else { self.readRequest() }
+                if self.isWebSocket { self.readMessages() } else if self.upload != nil { self.continueUpload() } else { self.readRequest() }
             }
             if self.closed { return }
+            // Some browsers close their side while a download is still running.
+            if done, error == nil, self.download != nil { return }
             if done || error != nil { self.close() } else { self.receive() }
         }
     }
@@ -79,6 +89,11 @@ final class Client {
                 line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
         }
         host = headers["host"] ?? ""
+        if lines[0].hasPrefix("POST /upload?") {
+            handled = true
+            buffer.removeFirst(end.upperBound)
+            return startUpload(lines[0], headers)
+        }
 
         let length = Int(headers["content-length"] ?? "0") ?? -1
         guard (0...Self.maxBody).contains(length), headers["transfer-encoding"] == nil else {
@@ -91,7 +106,7 @@ final class Client {
         handled = true
 
         let request = lines[0].split(separator: " ")
-        guard request.count == 3, host.range(of: "^[A-Za-z0-9.:-]{1,253}$", options: .regularExpression) != nil else {
+        guard request.count == 3, host.range(of: Self.hostPattern, options: .regularExpression) != nil else {
             return respond("400 Bad Request")
         }
         let token = cookie(in: headers["cookie"]).flatMap { server.sessions.isValid($0) ? $0 : nil }
@@ -99,12 +114,16 @@ final class Client {
         switch (request[0], request[1].split(separator: "?", omittingEmptySubsequences: false)[0]) {
         case ("GET", "/"):
             respond("200 OK", type: "text/html; charset=utf-8", body: token == nil ? server.login : server.home)
+        case ("GET", "/icon.png"):
+            respond("200 OK", type: "image/png", body: server.icon)
         case ("GET", "/session"):
             respond(token == nil ? "401 Unauthorized" : "200 OK")
         case ("GET", "/ws"):
             guard let token else { return respond("401 Unauthorized") }
             guard headers["origin"] == origin else { return respond("403 Forbidden") }
             upgrade(headers, token: token)
+        case ("GET", let path) where path.hasPrefix("/download/"):
+            startDownload(String(path.dropFirst(10)))
         case ("POST", "/login"):
             guard isOwnPage(headers) else { return respond("403 Forbidden") }
             login(body, address: address(headers))
@@ -119,6 +138,93 @@ final class Client {
         default:
             respond("404 Not Found")
         }
+    }
+
+    // MARK: Files
+
+    private func startUpload(_ line: String, _ headers: [String: String]) {
+        guard host.range(of: Self.hostPattern, options: .regularExpression) != nil else { return respond("400 Bad Request") }
+        guard isOwnPage(headers) else { return respond("403 Forbidden") }
+        guard let token = cookie(in: headers["cookie"]), server.sessions.isValid(token) else { return respond("401 Unauthorized") }
+        guard server.filesProblem == nil else { return respond("403 Forbidden") }
+        guard headers["transfer-encoding"] == nil, let size = Int(headers["content-length"] ?? ""), size > 0 else {
+            return respond("411 Length Required")
+        }
+        guard size <= Upload.largest else { return respond("413 Content Too Large") }
+        guard server.uploads < 3 else { return respond("503 Service Unavailable") }
+        let parts = line.split(separator: " ")
+        guard parts.count == 3, let name = parts[1].dropFirst("/upload?name=".count).removingPercentEncoding,
+              parts[1].hasPrefix("/upload?name=") else { return respond("400 Bad Request") }
+        do { upload = try Upload(name: name, size: size) } catch Upload.Problem.full {
+            return respond("507 Insufficient Storage")
+        } catch { return respond("500 Internal Server Error") }
+        self.token = token
+        server.uploads += 1
+        continueUpload()
+    }
+
+    private func continueUpload() {
+        guard let upload else { return }
+        // Bytes beyond the announced size are ignored.
+        let data = Data(buffer.prefix(upload.size - upload.received))
+        buffer = []
+        server.sessions.touch(token)
+        do {
+            try upload.add(data)
+            guard upload.received == upload.size else { return }
+            let name = try upload.finish()
+            log("Received a file")
+            endUpload()
+            respond("200 OK", body: Data(name.utf8))
+        } catch {
+            endUpload()
+            respond("500 Internal Server Error")
+        }
+    }
+
+    private func endUpload() {
+        guard let upload else { return }
+        upload.cancel()
+        self.upload = nil
+        server.uploads -= 1
+    }
+
+    /// The key itself is the permission: 192 random bits, valid for 10 minutes and only while the login that
+    /// asked for the file lasts. Pages opened from the Home Screen download without their cookie.
+    private func startDownload(_ key: String) {
+        guard server.filesProblem == nil else { return respond("403 Forbidden") }
+        guard let offer = server.offers.find(key), server.sessions.isValid(offer.owner),
+              let file = try? FileHandle(forReadingFrom: offer.file) else {
+            return respond("404 Not Found")
+        }
+        token = offer.owner
+        download = file
+        log("Sending a file")
+        let name = offer.name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "file"
+        let head = """
+        HTTP/1.1 200 OK\r
+        Content-Type: application/octet-stream\r
+        Content-Length: \(offer.size)\r
+        Content-Disposition: attachment; filename*=UTF-8''\(name)\r
+        Content-Security-Policy: sandbox; default-src 'none'\r
+        Cache-Control: no-store\r
+        X-Content-Type-Options: nosniff\r
+        Connection: close\r
+        \r
+
+        """
+        connection.send(content: Data(head.utf8), completion: .contentProcessed { [weak self] _ in self?.continueDownload(offer.size) })
+    }
+
+    /// One piece at a time, each after the last one is on its way.
+    private func continueDownload(_ left: Int) {
+        guard !closed, let download, left > 0,
+              let data = try? download.read(upToCount: min(left, 256 * 1024)), !data.isEmpty else { return close() }
+        lastHeard = Date()
+        server.sessions.touch(token)
+        connection.send(content: data, completion: .contentProcessed { [weak self] error in
+            if error != nil { self?.close() } else { self?.continueDownload(left - data.count) }
+        })
     }
 
     /// Opened directly on this Mac, without Funnel. Only then is plain HTTP used.
@@ -170,7 +276,7 @@ final class Client {
         let body = body ?? Data(status.utf8)
         // Old Safari does not count wss:// as 'self', so it is listed by name.
         let socket = (isLocal ? "ws://" : "wss://") + host
-        let policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob:; "
+        let policy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob:; "
             + "connect-src 'self'\(status.hasPrefix("200") ? " " + socket : ""); base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
         let head = """
         HTTP/1.1 \(status)\r
@@ -279,6 +385,9 @@ final class Client {
         } else if text.hasPrefix("screen:"), let index = Int(text.dropFirst(7)) {
             server.sessions.touch(token)
             server.showScreen(index, from: id)
+        } else if text == "filepick" {
+            server.sessions.touch(token)
+            server.pickFile(from: id, owner: token)
         } else if text == "clipget" {
             server.sessions.touch(token)
             server.readClipboard(from: id)

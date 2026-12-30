@@ -12,13 +12,18 @@ final class Server {
 
     let home: Data
     let login: Data
+    let icon: Data
     let sessions = Sessions()
     private let throttle = Throttle()
     private let hashing = DispatchQueue(label: "deskbuoy.hashing")
     let feed: ScreenFeed
     private let input: InputControl
     private let clipboard: Clipboard
+    private let fake: Bool
     private var toldScreens = ""
+    private var toldFiles: Bool?
+    let offers = Offers()
+    var uploads = 0
     /// Called with true when a device starts viewing and false when it stops.
     var onViewing: ((Bool) -> Void)?
     private var viewer: Int? {
@@ -34,13 +39,15 @@ final class Server {
 
     var queues: [DispatchQueue] { [queue, feed.queue] }
 
-    init(port: UInt16, home: Data, login: Data, feed: ScreenFeed, input: InputControl, clipboard: Clipboard) throws {
+    init(port: UInt16, home: Data, login: Data, icon: Data, feed: ScreenFeed, input: InputControl, clipboard: Clipboard, fake: Bool) throws {
         self.port = port
         self.home = home
         self.login = login
+        self.icon = icon
         self.feed = feed
         self.input = input
         self.clipboard = clipboard
+        self.fake = fake
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
         params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!)
@@ -67,6 +74,7 @@ final class Server {
             self.sessions.removeExpired()
             self.tellControl()
             self.tellScreens()
+            self.tellFiles()
             if let viewer = self.viewer, !Settings.load().direct { self.feed.stopDirect(id: viewer) }
             for client in Array(self.clients.values) { client.checkTimeout() }
         }
@@ -91,6 +99,7 @@ final class Server {
         feed.leave(id: id)
         if viewer == id {
             viewer = nil
+            FilePicker.close()
             input.releaseAll()
             log("Viewing stopped")
         }
@@ -119,6 +128,37 @@ final class Server {
         input.releaseAll()
         feed.screenChanged(id: id)
         tellScreens()
+    }
+
+    private func tellFiles() {
+        guard let viewer, let client = clients[viewer] else { return }
+        let allowed = Settings.load().files
+        guard toldFiles != allowed else { return }
+        toldFiles = allowed
+        client.sendNote(allowed ? "files:on" : "files:off")
+    }
+
+    /// Files are exchanged only when switched on in the Deskbuoy window, and not at the lock screen.
+    var filesProblem: String? {
+        if !Settings.load().files { return "off" }
+        return isLocked() ? "locked" : nil
+    }
+
+    private func isLocked() -> Bool {
+        fake ? ProcessInfo.processInfo.environment["DESKBUOY_FAKE_LOCKED"] == "1" : ScreenLock.isLocked
+    }
+
+    func pickFile(from id: Int, owner: String) {
+        guard viewer == id, let client = clients[id] else { return }
+        if let filesProblem { return client.sendNote("file:" + filesProblem) }
+        FilePicker.show { [queue, weak self] file in
+            queue.async {
+                guard let self, self.viewer == id, let client = self.clients[id] else { return }
+                guard let file else { return client.sendNote("file:none") }
+                guard let (key, offer) = self.offers.add(file, owner: owner) else { return client.sendNote("file:failed") }
+                client.sendNote("file:ready:\(key):\(offer.size):\(offer.name)")
+            }
+        }
     }
 
     func readClipboard(from id: Int) {
@@ -188,8 +228,10 @@ final class Server {
         }
         toldControl = nil
         toldScreens = ""
+        toldFiles = nil
         tellControl()
         tellScreens()
+        tellFiles()
         feed.view(
             id: id, width: width,
             update: { [queue, weak client] data in queue.async { client?.sendUpdate(data) } },

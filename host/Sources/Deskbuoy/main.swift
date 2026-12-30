@@ -30,11 +30,11 @@ if AuthStore.exists {
     do { _ = try AuthStore.load() } catch { log("The login file cannot be read, so nobody can log in. Run setup again. (\(error))") }
 }
 
-func page(_ name: String) -> Data {
+func page(_ name: String, _ kind: String = "html") -> Data {
     // Inside the installed app first, then the build folder.
-    let installed = Bundle.main.url(forResource: name, withExtension: "html", subdirectory: "web")
-    guard let url = installed ?? Bundle.module.url(forResource: name, withExtension: "html", subdirectory: "web"),
-          let data = try? Data(contentsOf: url) else { fail("web/\(name).html is missing from the build") }
+    let installed = Bundle.main.url(forResource: name, withExtension: kind, subdirectory: "web")
+    guard let url = installed ?? Bundle.module.url(forResource: name, withExtension: kind, subdirectory: "web"),
+          let data = try? Data(contentsOf: url) else { fail("web/\(name).\(kind) is missing from the build") }
     return data
 }
 
@@ -59,7 +59,7 @@ let port = UInt16(ProcessInfo.processInfo.environment["PORT"] ?? "") ?? 8797
 var server: Server?
 func startServer(onViewing: ((Bool) -> Void)? = nil) {
     do {
-        let new = try Server(port: port, home: page("index"), login: page("login"), feed: ScreenFeed(fake: fake), input: InputControl(record: fake), clipboard: Clipboard(fake: fake))
+        let new = try Server(port: port, home: page("index"), login: page("login"), icon: page("icon", "png"), feed: ScreenFeed(fake: fake), input: InputControl(record: fake), clipboard: Clipboard(fake: fake), fake: fake)
         new.onViewing = onViewing
         new.start()
         Watchdog.watch(new.queues)

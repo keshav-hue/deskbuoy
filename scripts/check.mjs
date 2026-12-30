@@ -218,6 +218,7 @@ const send = (k, t) => { const b = Buffer.from(t), h = Buffer.alloc(5); h.writeU
 let buf = Buffer.alloc(0)
 say('start')
 process.stdin.on('data', d => { buf = Buffer.concat([buf, d]); while (buf.length >= 5) { const n = buf.readUInt32BE(0); if (buf.length < 4 + n) break; const k = String.fromCharCode(buf[4]), c = buf.subarray(5, 4 + n); buf = buf.subarray(4 + n)
+  if (k === 'A') say('sound')
   if (k === 'V') say('video' + (c.subarray(8, 12).equals(Buffer.from([0, 0, 0, 1])) ? '' : '-bad') + (c[12] % 32 === 7 ? '-full' : ''))
   if (k === 'S') { const s = JSON.parse(c); say('signal'); if (s.type === 'offer') { send('S', '{"type":"answer","sdp":"x"}'); if (s.sdp !== 'slow') send('C', '') } if (s.crash) process.exit(1); if (s.input) send('I', s.input); if (s.garbage) process.stdout.write(Buffer.alloc(64, 255)); if (s.key) send('K', '') } } })
 process.stdin.on('end', () => process.exit())
@@ -245,6 +246,10 @@ async function direct() {
   ok('video is sent, starting with a complete picture', await until(() => lines().some(l => l.startsWith('video'))) && lines().find(l => l.startsWith('video')).startsWith('video-full') && !lines().some(l => l.includes('bad')))
   const pictures = updates(a).length; await sleep(1500)
   ok('pictures stop meanwhile', updates(a).length === pictures)
+  ok('no sound unless asked', !lines().some(l => l.startsWith('sound')))
+  a.write(msg('sound:on')); ok('sound is sent when asked', await until(() => lines().filter(l => l.startsWith('sound')).length > 20))
+  a.write(msg('sound:off')); await sleep(400); const quiet = lines().filter(l => l.startsWith('sound')).length; await sleep(400)
+  ok('and stops again', lines().filter(l => l.startsWith('sound')).length === quiet)
   let n = events(); a.write(msg('rtc:{"input":"click:1:1:left:1:-"}'))
   ok('control works over the direct connection', await until(() => events() === n + 3))
   a.write(msg('rtc:{"crash":1}'))
@@ -309,6 +314,62 @@ async function clipboardAndScreens() {
   ok('a locked Mac does not give its clipboard', await until(() => count(c, 'cliplocked') === 1) && count(c, 'clip:') === 0)
 }
 
+async function files() {
+  const home = newHome(), { codes } = setup(home), home2 = newHome(), second = setup(home2), port = 8802
+  const inbox = home + '/inbox', pick = home + '/Zeugnis – ä.pdf', content = Buffer.from(Array.from({ length: 900000 }, (_, i) => i * 7 % 251))
+  fs.writeFileSync(pick, content); fs.writeFileSync(home + '/settings.json', '{"files":true}')
+  const server = await start(port, home, { DESKBUOY_FAKE_FILES: inbox, DESKBUOY_FAKE_PICK: pick }), cookie = cookieOf(await login(port, password, codes[0]))
+  const until = async (test, ms = 3000) => { for (let i = 0; i < ms / 50; i++) { if (test()) return true; await sleep(50) } return false }
+  const list = () => { try { return fs.readdirSync(inbox).sort() } catch { return [] } }
+  const send = (name, body, headers = {}, p = port) => raw(p, Buffer.concat([Buffer.from(`POST /upload?name=${encodeURIComponent(name)} HTTP/1.1\r\n` + Object.entries({ Host: host, 'X-Deskbuoy': 1, Cookie: cookie, 'Content-Length': body.length, ...headers }).map(([k, v]) => `${k}: ${v}\r\n`).join('') + '\r\n'), body]))
+  const small = Buffer.from('hello')
+
+  ok('visitors cannot send files', (await send('a.txt', small, { Cookie: 'x=1' })).status === 401)
+  ok('other websites cannot send files', (await send('a.txt', small, { 'X-Deskbuoy': 0 })).status === 403 && (await send('a.txt', small, { Origin: 'https://evil.example' })).status === 403)
+  ok('nothing was written', list().length === 0)
+  const first = await send('Foto 1.bin', content)
+  ok('file arrives unchanged', first.status === 200 && fs.readFileSync(inbox + '/Foto 1.bin').equals(content), first.status)
+  ok('file is marked as a download', spawnSync('/usr/bin/xattr', ['-p', 'com.apple.quarantine', inbox + '/Foto 1.bin'], { encoding: 'utf8' }).stdout.includes('Deskbuoy'))
+  ok('file cannot be run or read by others', (fs.statSync(inbox + '/Foto 1.bin').mode & 0o177) === 0)
+  await send('Foto 1.bin', small)
+  ok('nothing is ever replaced', fs.readFileSync(inbox + '/Foto 1.bin').equals(content) && fs.readFileSync(inbox + '/Foto 1 2.bin').equals(small))
+  const names = ['../../evil.txt', '/etc/evil2', '..', '.zshrc', 'a\\b\\win.txt', 'x\n\r\0y.txt', 'gnp\u202Efdp.exe', '', 'l'.repeat(900) + '.txt', '....//....//up.txt']
+  const answers = []; for (const n of names) answers.push((await send(n, small)).status)
+  ok('dangerous names become plain names', answers.every(a => a === 200) && list().every(n => !n.startsWith('.') && !/[\/\\\u202e\n\r]/.test(n) && Buffer.byteLength(n) < 255) && !fs.existsSync(home + '/evil.txt') && ['evil.txt', 'evil2', 'zshrc', 'win.txt', 'up.txt'].every(n => list().includes(n)), JSON.stringify([answers, list()]))
+  fs.symlinkSync(home + '/auth.json', inbox + '/link.txt'); await send('link.txt', small)
+  ok('links are not followed', !fs.readFileSync(home + '/auth.json').equals(small) && list().includes('link 2.txt'))
+  const sizes = []; for (const h of [{ 'Content-Length': 600000000 }, { 'Content-Length': -5 }, { 'Content-Length': 'x' }, { 'Content-Length': 0 }, { 'Transfer-Encoding': 'chunked' }]) sizes.push((await send('z', small, h)).status)
+  ok('bad sizes refused', sizes.join() === '413,411,411,411,411', sizes)
+  const before = list().length, half = net.connect(port, '127.0.0.1').on('error', () => {})
+  half.write(`POST /upload?name=half.bin HTTP/1.1\r\nHost: ${host}\r\nX-Deskbuoy: 1\r\nCookie: ${cookie}\r\nContent-Length: 1000\r\n\r\nabc`)
+  ok('unfinished file is hidden', await until(() => list().some(n => n.endsWith('.part')))); half.destroy()
+  ok('and removed when the connection breaks', await until(() => list().length === before))
+
+  const a = ws(port, cookie); await sleep(250); a.write(msg('filepick')); await sleep(200)
+  ok('getting files needs an active viewer', !a.buf.includes('file:'))
+  a.write(msg('view:fast')); a.write(msg('filepick'))
+  ok('chosen file is offered', await until(() => a.buf.includes('file:ready:')))
+  const [, key, size, name] = a.buf.toString('utf8').match(/file:ready:([0-9a-f]{48}):(\d+):(.*?\.pdf)/)
+  const got = await req(port, 'GET', '/download/' + key), body = got.data.subarray(got.data.indexOf('\r\n\r\n') + 4)
+  ok('file is sent unchanged', +size === content.length && name === 'Zeugnis – ä.pdf' && body.equals(content), body.length)
+  ok('browser saves it instead of opening it', /Content-Disposition: attachment; filename\*=UTF-8''Zeugnis%20/.test(got.text) && got.text.includes('nosniff'))
+  ok('wrong links do not work', (await req(port, 'GET', '/download/' + key.replace(/^./, c => c === '0' ? '1' : '0'))).status === 404 && (await req(port, 'GET', '/download/../auth.json')).status === 404 && (await req(port, 'GET', '/download/')).status === 404)
+  ok('file names are not logged', !server.log.includes('Zeugnis') && !server.log.includes('Foto'))
+  const slow = net.connect(port, '127.0.0.1').on('error', () => {}); let cut = false; slow.on('close', () => { cut = true })
+  slow.write(`POST /upload?name=slow.bin HTTP/1.1\r\nHost: ${host}\r\nX-Deskbuoy: 1\r\nCookie: ${cookie}\r\nContent-Length: 1000\r\n\r\nabc`); await sleep(300)
+  await req(port, 'POST', '/logout', { 'X-Deskbuoy': 1, Cookie: cookie })
+  ok('links end with the login', (await req(port, 'GET', '/download/' + key)).status === 404)
+  ok('logout stops a running upload', await until(() => cut && !list().some(n => n.endsWith('.part')), 7000))
+  const again = cookieOf(await login(port, password, codes[1])); fs.writeFileSync(home + '/settings.json', '{"files":false}')
+  const b = ws(port, again); await sleep(250); b.write(msg('view:fast')); b.write(msg('filepick'))
+  ok('off means off', await until(() => b.buf.includes('files:off') && b.buf.includes('file:off')) && (await send('no.txt', small, { Cookie: again })).status === 403)
+
+  fs.writeFileSync(home2 + '/settings.json', '{"files":true}')
+  await start(8803, home2, { DESKBUOY_FAKE_FILES: home2 + '/inbox', DESKBUOY_FAKE_PICK: pick, DESKBUOY_FAKE_LOCKED: 1 })
+  const locked = cookieOf(await login(8803, password, second.codes[0])), c = ws(8803, locked); await sleep(250); c.write(msg('view:fast')); c.write(msg('filepick'))
+  ok('no files while the Mac is locked', await until(() => c.buf.includes('file:locked')) && (await send('no.txt', small, { Cookie: locked }, 8803)).status === 403)
+}
+
 async function timing() {
   const home = newHome(), { codes } = setup(home), port = 8792
   const server = await start(port, home, { DESKBUOY_IDLE_SECONDS: 8 })
@@ -325,7 +386,7 @@ async function timing() {
   ok('recovers after the limit', (await req(port, 'GET', '/')).status === 200 && server.exitCode === null)
 }
 
-try { await Promise.all([basics(), viewing(), control(), direct(), clipboardAndScreens(), timing()]) } catch (e) { failed++; console.log('FAIL', e) }
+try { await Promise.all([basics(), viewing(), control(), direct(), clipboardAndScreens(), files(), timing()]) } catch (e) { failed++; console.log('FAIL', e) }
 servers.forEach(s => s.kill())
 console.log(failed ? `${failed} FAILED` : 'All checks passed')
 process.exit(failed ? 1 : 0)

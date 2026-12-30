@@ -154,6 +154,8 @@ struct LinkView: View {
             }
         }
         if model.setupDone {
+            Toggle("Allow sending and getting files", isOn: $model.files)
+            note("Files from your device go to Downloads > Deskbuoy. To get a file, you choose it in a window on this Mac's screen.")
             Toggle("Send video directly when possible", isOn: $model.direct)
             note("Faster than the relay. Your devices and an address server (Cloudflare) then see each other's internet address, but only your device gets the picture.")
             HStack {

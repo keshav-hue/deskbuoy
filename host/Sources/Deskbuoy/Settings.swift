@@ -12,6 +12,8 @@ struct Settings: Codable {
     var signer = ""
     /// Send video straight to the browser when the networks allow it.
     var direct = true
+    /// Let the viewer send and get files.
+    var files = false
     /// Set just before the app restarts itself, so the window comes back.
     var openWindow = false
 
@@ -27,6 +29,7 @@ struct Settings: Codable {
         openWindow = try saved.decodeIfPresent(Bool.self, forKey: .openWindow) ?? openWindow
         build = try saved.decodeIfPresent(String.self, forKey: .build) ?? build
         direct = try saved.decodeIfPresent(Bool.self, forKey: .direct) ?? direct
+        files = try saved.decodeIfPresent(Bool.self, forKey: .files) ?? files
         signer = try saved.decodeIfPresent(String.self, forKey: .signer) ?? signer
     }
 

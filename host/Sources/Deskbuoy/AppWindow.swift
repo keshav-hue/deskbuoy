@@ -14,6 +14,7 @@ final class AppModel: ObservableObject {
     @Published var name = Settings.load().name
     @Published var hasLogin = AuthStore.exists
     @Published var direct = Settings.load().direct { didSet { Settings.change { $0.direct = direct } } }
+    @Published var files = Settings.load().files { didSet { Settings.change { $0.files = files } } }
     @Published var setupDone = Settings.load().setupDone
     @Published var codesLeft: Int?
     @Published var viewing = false

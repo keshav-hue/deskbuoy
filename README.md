@@ -13,7 +13,8 @@ other remote desktop apps no longer support.
 - **Live video**, sent straight between your Mac and your device when the networks allow it
 - **Works away from home**, over mobile data, without changing your router
 - **See, tap, scroll, drag and type**, and lock or unlock the Mac
-- **Copy and paste text** both ways, and switch between several screens
+- **Hear your Mac**, copy and paste text, send and get files, and switch between several screens
+- **Full screen**, or as an app icon on your Home Screen
 - **Password plus one-time codes** you print or write down, so no authenticator app is needed
 - **Tailscale is built in.** You sign in once in your browser
 - **Starts at login and recovers from crashes**
@@ -30,11 +31,11 @@ other remote desktop apps no longer support.
 | Away from home | Yes, nothing to set up there | Yes | Yes | The device needs Tailscale or a VPN | See Apple's page |
 | License | MIT, open source | See its page | AGPL-3.0, open source | AGPL-3.0, open source | Part of macOS |
 | Copy and paste | Text | See its page | Yes | Yes | See Apple's page |
-| Files | Not yet | See its page | Yes | Yes | See Apple's page |
+| Files | Yes, up to 500 MB each | See its page | Yes | Yes | See Apple's page |
 | Can also control | Only Macs | Mac, Windows, Linux | Mac, Windows, Linux and more | Mac, Windows, Linux | Only Macs |
 
-Taken from each project's own pages in December 2026. **Choose another one** if you need file transfer, sound or
-Windows. Sound and files are planned here. Corrections are welcome.
+Taken from each project's own pages in December 2026. **Choose another one** if you want to
+control Windows or Linux, or need something that has been tested for years. Corrections are welcome.
 
 ## What you need
 
@@ -86,8 +87,14 @@ With a mouse and keyboard, click and type as usual. With touch:
 | Two fingers | Zoom and move the view |
 | **Keys** | Keyboard, ⌘ ⇧ ⌥ ⌃, esc, tab, arrows and **Lock Mac** |
 | **Keys**, then **Clipboard** | **Get from Mac** fetches the text on the Mac's clipboard. **Paste on Mac** pastes your text there |
+| **Keys**, then **Files** | **Send to Mac** saves to Downloads > Deskbuoy. **Get from Mac** opens a window on the Mac's screen, where you choose the file. Switch this on in the Deskbuoy window first |
+| **Sound** | Plays the Mac's sound. Only with a direct connection |
+| **Full screen** | Hides the browser's address bar |
 | **Screen 1** | Shows the next screen. Only there when the Mac has several |
 | **Sharper** | More detail, more data |
+
+**No full screen on your iPhone?** Safari on many iPhones does not offer it to web pages. Open **Share**, choose **Add to Home
+Screen** and start Deskbuoy from there. It then has no address bar.
 
 The top line shows how you are connected and the network delay. **Direct** is live video. **Relay** means the networks
 block a direct connection, so the screen arrives as pictures through Tailscale. Deskbuoy switches by itself.
@@ -120,6 +127,9 @@ Deskbuoy puts a login page for your Mac on the public internet. Please understan
 - The connection is encrypted between the phone and your Mac. Tailscale passes it on without being able to read it.
 - The public address contains the device name you choose, and appears in public certificate lists.
 - Clipboard text is sent only when you press a button on the page, never by itself, and not while the Mac is locked.
+- File transfer is off until you switch it on in the Deskbuoy window, and does not work while the Mac is locked. Received
+  files never replace others and are marked as downloads, so macOS warns before opening a program. A file leaves the
+  Mac only after someone chooses it in a window on the Mac's screen. Its link works for 10 minutes, or until logout.
 - For direct video, your Mac and your device ask an address server (Cloudflare STUN) for their internet address and tell
   it to each other. The server never gets the picture, which is encrypted between your two devices. You can switch
   direct video off in the Deskbuoy window.
@@ -139,6 +149,7 @@ live video, control:       Browser ◄══ WebRTC, straight between the two �
 
 - Live video is H.264, encoded by the Mac's hardware at up to 30 pictures a second. Its quality follows the connection.
 - The page is written in ES5 JavaScript, so iOS 12 can read it.
+- Sound is Opus, encoded by macOS.
 - Without a direct connection, only changed parts of the screen are sent, as JPEG images over a WebSocket: first
   quickly, then sharper. A still screen sends no pictures.
 - At most three updates are on their way at once, so a slow connection does not build up a long delay.
