@@ -175,8 +175,10 @@ func (a *app) open() {
 	go func() {
 		runtime.LockOSThread() // never unlocked, so the thread ends with the window
 		scale := uint(win.Scaling())
+		_, screen := win.MainScreen()
+		height := min(720*scale/100, uint(screen)*85/100)
 		w := webview.NewWithOptions(webview.WebViewOptions{AutoFocus: true, DataPath: filepath.Join(dataFolder, "window"),
-			WindowOptions: webview.WindowOptions{Title: "Deskbuoy", Width: 520 * scale / 100, Height: 720 * scale / 100, Center: true}})
+			WindowOptions: webview.WindowOptions{Title: "Deskbuoy", Width: 520 * scale / 100, Height: height, Center: true, IconId: 32512}})
 		if w == nil {
 			a.mu.Lock()
 			a.opening = false

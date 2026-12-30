@@ -120,6 +120,7 @@ function draw(s) {
   text('message', s.message)
   $('message').className = s.bad ? 'bad' : ''
 
+  if (asking && $('login').hidden) setTimeout(() => $('password').focus())
   show('login', asking)
   text('loginTitle', s.broken ? 'The login file cannot be read' : changing ? 'Change password' : 'Choose a password')
   text('loginText', s.broken ? 'Nobody can log in until you create a new login.' : changing ? 'Every device is logged out. Your codes keep working.'
@@ -190,7 +191,7 @@ $('done').onclick = () => run('done')
 $('startup').onchange = () => run('startup', $('startup').checked ? 'on' : 'off')
 $('awake').onchange = () => run('awake', $('awake').checked ? 'on' : 'off')
 $('newCodes').onclick = () => { if (confirm('Make 20 new codes? The old ones stop working.')) run('codes') }
-$('change').onclick = () => { changing = true; draw(state); $('password').focus() }
+$('change').onclick = () => { changing = true; draw(state) }
 $('logout').onclick = () => run('logout')
 refresh()
 setInterval(refresh, 1000)

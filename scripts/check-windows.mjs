@@ -16,6 +16,18 @@ const until = async (test, ms = 10000) => { for (let i = 0; i < ms / 100; i++) {
 const programs = () => spawnSync('tasklist', { encoding: 'utf8' }).stdout.split('\n').filter(l => /^Deskbuoy/.test(l)).length
 const mouse = () => spawnSync('powershell', ['-NoProfile', '-Command', 'Add-Type -AssemblyName System.Windows.Forms; $p=[System.Windows.Forms.Cursor]::Position; "$($p.X),$($p.Y)"'], { encoding: 'utf8' }).stdout.trim()
 
+// First as a new user: type a password into the window. The keys go to whatever is in front.
+{
+  const fresh = fs.mkdtempSync(path.join(os.tmpdir(), 'deskbuoy-')), first = spawn(bin, [], { env: { ...env, DESKBUOY_HOME: fresh } })
+  await sleep(12000)
+  const keys = `${password}{TAB}${password}{ENTER}`
+  spawnSync('powershell', ['-NoProfile', '-Command', `$w = New-Object -ComObject WScript.Shell; $w.AppActivate('Deskbuoy') | Out-Null; Start-Sleep -Milliseconds 500; $w.SendKeys('${keys}')`])
+  ok('a login can be created in the window', await until(() => fs.existsSync(fresh + '/auth.json'), 15000))
+  const key = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
+  ok('app will start at sign-in', await until(() => spawnSync('reg', ['query', key, '/v', 'Deskbuoy'], { encoding: 'utf8' }).stdout.includes('Deskbuoy.exe" -background'), 3000))
+  if (process.env.CI) spawnSync('reg', ['delete', key, '/v', 'Deskbuoy', '/f'])
+  first.kill(); await until(() => programs() === 0)
+}
 const setup = spawnSync(bin, ['setup'], { encoding: 'utf8', input: `${password}\n${password}\n`, env })
 const codes = (setup.stdout || '').match(/\w{5}-\w{5}/g) || []
 ok('login created', codes.length === 20, setup.stderr)
