@@ -7,32 +7,46 @@ struct Picture {
     let width: Int
     let height: Int
     let pixels: Data
+
+    init(_ image: CVPixelBuffer) {
+        CVPixelBufferLockBaseAddress(image, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
+        let base = CVPixelBufferGetBaseAddress(image)!, stride = CVPixelBufferGetBytesPerRow(image)
+        let width = CVPixelBufferGetWidth(image), height = CVPixelBufferGetHeight(image)
+        var pixels = Data(count: width * height * 4)
+        pixels.withUnsafeMutableBytes { out in
+            for y in 0..<height { memcpy(out.baseAddress! + y * width * 4, base + y * stride, width * 4) }
+        }
+        (self.width, self.height, self.pixels) = (width, height, pixels)
+    }
 }
 
 enum SourceProblem: String { case permission, capture }
 
 protocol FrameSource: AnyObject {
-    var onPicture: ((Picture) -> Void)? { get set }
+    /// Called with BGRA pictures, only when something changed.
+    var onPicture: ((CVPixelBuffer) -> Void)? { get set }
     var onProblem: ((SourceProblem) -> Void)? { get set }
-    func start(width: Int)
+    func start(width: Int, rate: Int)
     func stop()
 }
 
 /// The real screen. Captures only between start and stop. Used on `queue` only.
 final class ScreenSource: NSObject, FrameSource, SCStreamOutput, SCStreamDelegate {
-    var onPicture: ((Picture) -> Void)?
+    var onPicture: ((CVPixelBuffer) -> Void)?
     var onProblem: ((SourceProblem) -> Void)?
     private let queue: DispatchQueue
     private var stream: SCStream?
     private var run = 0
     private var wantedWidth: Int?
+    private var rate = 20
     private var gotPicture = false
 
     init(queue: DispatchQueue) { self.queue = queue }
 
-    func start(width: Int) {
+    func start(width: Int, rate: Int) {
         stop()
-        wantedWidth = width
+        (wantedWidth, self.rate) = (width, rate)
         guard CGPreflightScreenCaptureAccess() else {
             onProblem?(.permission)
             return retry(run)
@@ -62,8 +76,8 @@ final class ScreenSource: NSObject, FrameSource, SCStreamOutput, SCStreamDelegat
         config.height = width * display.height / display.width / 2 * 2
         config.pixelFormat = kCVPixelFormatType_32BGRA
         config.colorSpaceName = CGColorSpace.sRGB
-        config.minimumFrameInterval = CMTime(value: 1, timescale: 10)
-        config.queueDepth = 3
+        config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(rate))
+        config.queueDepth = 6  // one stays in use for sharpening the video
         config.showsCursor = true
 
         let new = SCStream(filter: SCContentFilter(display: display, excludingWindows: []), configuration: config, delegate: self)
@@ -94,7 +108,7 @@ final class ScreenSource: NSObject, FrameSource, SCStreamOutput, SCStreamDelegat
     private func retry(_ current: Int) {
         queue.asyncAfter(deadline: .now() + 2) { [weak self] in
             guard let self, current == self.run, let width = self.wantedWidth else { return }
-            self.start(width: width)
+            self.start(width: width, rate: self.rate)
         }
     }
 
@@ -109,16 +123,7 @@ final class ScreenSource: NSObject, FrameSource, SCStreamOutput, SCStreamDelegat
               let info = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
               let status = info.first?[.status] as? Int, status == SCFrameStatus.complete.rawValue,
               let image = CMSampleBufferGetImageBuffer(sample) else { return }
-        CVPixelBufferLockBaseAddress(image, .readOnly)
-        defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
-        guard let base = CVPixelBufferGetBaseAddress(image) else { return }
-        let width = CVPixelBufferGetWidth(image), height = CVPixelBufferGetHeight(image)
-        let stride = CVPixelBufferGetBytesPerRow(image)
-        var pixels = Data(count: width * height * 4)
-        pixels.withUnsafeMutableBytes { out in
-            for y in 0..<height { memcpy(out.baseAddress! + y * width * 4, base + y * stride, width * 4) }
-        }
         gotPicture = true
-        onPicture?(Picture(width: width, height: height, pixels: pixels))
+        onPicture?(image)
     }
 }

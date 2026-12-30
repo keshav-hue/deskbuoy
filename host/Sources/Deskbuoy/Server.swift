@@ -63,6 +63,7 @@ final class Server {
             guard let self else { return }
             self.sessions.removeExpired()
             self.tellControl()
+            if let viewer = self.viewer, !Settings.load().direct { self.feed.stopDirect(id: viewer) }
             for client in Array(self.clients.values) { client.checkTimeout() }
         }
         timer.resume()
@@ -105,6 +106,29 @@ final class Server {
             queue.async { self?.clients[id]?.sendNote(locked ? "locked" : "lockfailed") }
         }
     }
+
+    /// Connection messages for direct video. Only the viewing device can start it.
+    func direct(_ json: String, from client: Client, id: Int) {
+        guard viewer == id, Settings.load().direct else { return client.sendNote("direct:off") }
+        feed.signal(id: id, json) { [queue, weak client] event in
+            queue.async {
+                switch event {
+                case .signal(let answer): client?.sendNote("rtc:" + answer)
+                case .input(let text): client?.receiveDirect(text)
+                case .connected:
+                    log("Direct video started")
+                    client?.sendNote("direct:on")
+                case .ended:
+                    log("Direct video ended")
+                    client?.sendNote("direct:off")
+                case .bitrate, .keyWanted: break
+                }
+            }
+        }
+    }
+
+    /// Cuts the picture at once, without waiting for the connection to close.
+    func stopViewing(_ id: Int) { feed.leave(id: id) }
 
     /// Only the device that is viewing may control the Mac.
     func control(_ message: String, from id: Int) -> Bool { viewer == id && input.handle(message) }

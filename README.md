@@ -2,13 +2,15 @@
 
 # Deskbuoy
 
-**See and control your Mac from any device with a web browser. Nothing to install on the other device.**
+**Free, open-source remote desktop for Mac. Control your Mac from any web browser, on a phone, tablet or computer,
+with no app to install there.**
 
-Use a phone, a tablet, another computer or a borrowed device. Deskbuoy is one free Mac app with a simple web page,
-made so that even old phones that other remote desktop apps no longer support can open it.
+Deskbuoy is one small Mac app with a simple web page. It works on new devices with live video, and on old phones that
+other remote desktop apps no longer support.
 
 <img src="docs/window.png" width="440" alt="The Deskbuoy window with a QR code, the link, one-time codes and password settings">
 
+- **Live video**, sent straight between your Mac and your device when the networks allow it
 - **Works away from home**, over mobile data, without changing your router
 - **See, tap, scroll, drag and type**, and lock or unlock the Mac
 - **Password plus one-time codes** you print or write down, so no authenticator app is needed
@@ -16,8 +18,21 @@ made so that even old phones that other remote desktop apps no longer support ca
 - **Starts at login and recovers from crashes**
 
 > **Early version.** The page needs only a browser with JavaScript and WebSockets, and has controls for touch, mouse
-> and keyboard. So far it has been tried on few devices, the oldest with iOS 12. Please [report](../../issues)
-> what works and what does not.
+> and keyboard. So far it has been tried on few devices, the oldest with iOS 12. Please
+> [report](../../issues/new/choose) what works and what does not.
+
+## How it compares
+
+| | Deskbuoy | [Chrome Remote Desktop](https://support.google.com/chrome/answer/1649523) | [RustDesk](https://github.com/rustdesk/rustdesk) | [TailRemote](https://github.com/LewisOrton/tailremote) | [Apple Screen Sharing](https://support.apple.com/guide/mac-help/share-the-screen-of-another-mac-mh14066/mac) |
+|---|---|---|---|---|---|
+| On the viewing device | Any browser | Browser on a computer, app on a phone | App, web version in preview | Browser | Another Mac |
+| Away from home | Yes, nothing to set up there | Yes | Yes | The device needs Tailscale or a VPN | See Apple's page |
+| License | MIT, open source | See its page | AGPL-3.0, open source | AGPL-3.0, open source | Part of macOS |
+| Copy and paste, files | Not yet | See its page | Yes | Yes | See Apple's page |
+| Can also control | Only Macs | Mac, Windows, Linux | Mac, Windows, Linux and more | Mac, Windows, Linux | Only Macs |
+
+Taken from each project's own pages in December 2026. **Choose another one** if you need file transfer, sound, several
+screens or Windows. Clipboard, several screens, sound and files are planned here. Corrections are welcome.
 
 ## What you need
 
@@ -70,6 +85,9 @@ With a mouse and keyboard, click and type as usual. With touch:
 | **Keys** | Keyboard, ⌘ ⇧ ⌥ ⌃, esc, tab, arrows and **Lock Mac** |
 | **Sharper** | More detail, more data |
 
+The top line shows how you are connected and the network delay. **Direct** is live video. **Relay** means the networks
+block a direct connection, so the screen arrives as pictures through Tailscale. Deskbuoy switches by itself.
+
 Hold the phone upright to type. **Tap Lock Mac before you log out:** logging out of the page does not lock the Mac.
 
 ## Before you rely on it
@@ -97,6 +115,9 @@ Deskbuoy puts a login page for your Mac on the public internet. Please understan
 - New codes and a new password need Touch ID or your Mac password.
 - The connection is encrypted between the phone and your Mac. Tailscale passes it on without being able to read it.
 - The public address contains the device name you choose, and appears in public certificate lists.
+- For direct video, your Mac and your device ask an address server (Cloudflare STUN) for their internet address and tell
+  it to each other. The server never gets the picture, which is encrypted between your two devices. You can switch
+  direct video off in the Deskbuoy window.
 - No independent security review has been done.
 
 The menu bar icon always shows while Deskbuoy runs and becomes an eye while someone is viewing. There is no hidden
@@ -107,22 +128,37 @@ To report a security problem, see [SECURITY.md](SECURITY.md).
 ## How it works
 
 ```
-Phone browser ──HTTPS──► Tailscale Funnel ──► DeskbuoyLink ──► Deskbuoy
-                                              (Go, built-in     (Swift: login, screen,
-                                               Tailscale)        mouse and keyboard)
+login, pictures, control:  Browser ──HTTPS──► Tailscale Funnel ──► Deskbuoy
+live video, control:       Browser ◄══ WebRTC, straight between the two ══► Deskbuoy
 ```
 
+- Live video is H.264, encoded by the Mac's hardware at up to 30 pictures a second. Its quality follows the connection.
 - The page is written in ES5 JavaScript, so iOS 12 can read it.
-- Only changed parts of the screen are sent, as JPEG images over a WebSocket: first quickly, then sharper.
-  A still screen sends no pictures.
+- Without a direct connection, only changed parts of the screen are sent, as JPEG images over a WebSocket: first
+  quickly, then sharper. A still screen sends no pictures.
 - At most three updates are on their way at once, so a slow connection does not build up a long delay.
   Over mobile data, tests on an old phone reached about 4 to 6 full pictures a second.
 
 | Folder | Contents |
 |---|---|
 | `host/` | The Mac app and web page, in Swift, without outside dependencies |
-| `link/` | The Tailscale helper, in Go |
+| `link/` | The network helper, in Go: Tailscale and WebRTC |
 | `scripts/` | Building, installing and checking |
+
+## Questions
+
+**Can I control my Mac from an Android phone or tablet?** Yes, through its browser. Any device with a web browser can try.
+
+**Does it work with an old iPhone or iPad?** The page is made for browsers as old as Safari on iOS 12.
+
+**Do I need to open ports on my router?** No.
+
+**Is there a Windows or Linux version?** No. The computer you control must be a Mac.
+
+**Why does it say Relay?** Some mobile and office networks block direct connections. Try Wi-Fi, or another network.
+
+**macOS asks about devices on the local network. Why?** For direct video when both devices are on the same network.
+If you decline, everything else still works.
 
 ## Updating and removing
 

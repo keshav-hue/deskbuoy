@@ -16,8 +16,8 @@ func draw(_ size: Int) -> Data {
     // Background tile, with the margin macOS icons have.
     c.addPath(CGPath(roundedRect: CGRect(x: 100, y: 100, width: 824, height: 824), cornerWidth: 186, cornerHeight: 186, transform: nil))
     c.clip()
-    let sea = CGGradient(colorsSpace: nil, colors: [color(0x2F7FB8), color(0x123F66)] as CFArray, locations: nil)!
-    c.drawLinearGradient(sea, start: CGPoint(x: 512, y: 924), end: CGPoint(x: 512, y: 100), options: [])
+    let night = CGGradient(colorsSpace: nil, colors: [color(0x2E2E30), color(0x0B0B0C)] as CFArray, locations: nil)!
+    c.drawLinearGradient(night, start: CGPoint(x: 512, y: 924), end: CGPoint(x: 512, y: 100), options: [])
 
     // Ring: white, with four orange bands.
     c.setLineWidth(118)
@@ -38,7 +38,7 @@ func draw(_ size: Int) -> Data {
         c.fillPath()
     }
     box(374, 432, 276, 190, 22, 0xF7F5F0)
-    box(392, 450, 240, 154, 10, 0x123F66)
+    box(392, 450, 240, 154, 10, 0x161617)
     box(346, 398, 332, 26, 13, 0xF7F5F0)
     c.setFillColor(color(0xF7F5F0))
     let pointer: [(CGFloat, CGFloat)] = [(480, 580), (480, 478), (504, 501), (520, 466), (538, 474), (522, 508), (554, 511)]

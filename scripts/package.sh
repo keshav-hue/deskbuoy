@@ -29,6 +29,7 @@ for pair in CFBundleIdentifier=$id CFBundleName=Deskbuoy CFBundleExecutable=Desk
   CFBundleShortVersionString=$(<"$root/VERSION") CFBundleVersion=$(<"$root/VERSION") LSMinimumSystemVersion=14.0; do
   plutil -insert "${pair%%=*}" -string "${pair#*=}" "$info"
 done
+plutil -insert NSLocalNetworkUsageDescription -string "Deskbuoy sends the screen straight to your device when both are on the same network." "$info"
 plutil -insert LSUIElement -bool true "$info"
 signer=("${(@f)$("$root/scripts/signing.sh")}")
 # macOS 26 and older only find the certificate if its keychain is on the search list. Add it just for signing.

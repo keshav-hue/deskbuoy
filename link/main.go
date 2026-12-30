@@ -3,6 +3,8 @@
 // The Deskbuoy app starts it to turn the link on and stops it to turn the link off. It writes one JSON
 // state per line to stdout. It quits when stdin closes, so it never outlives the app. The only command it
 // reads is "logout", which removes this device from the Tailscale account.
+//
+// With -video it does something else: it sends the screen straight to one browser, see video.go.
 package main
 
 import (
@@ -55,7 +57,16 @@ func main() {
 	dir := flag.String("dir", "", "folder for the Tailscale device key")
 	name := flag.String("name", "my-desk", "device name, part of the public address")
 	port := flag.Int("port", 8797, "port of the Deskbuoy server on this Mac")
+	video := flag.Bool("video", false, "send direct video for one viewer, see video.go")
+	stun := flag.String("stun", "", "server that tells both sides their internet address")
 	flag.Parse()
+	if *video {
+		log.SetOutput(os.Stderr)
+		if err := runVideo(os.Stdin, os.Stdout, *stun); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 
 	logout := make(chan struct{}, 1)
 	go func() {

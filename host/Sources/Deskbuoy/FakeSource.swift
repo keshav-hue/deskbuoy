@@ -1,18 +1,21 @@
 import CoreGraphics
 import CoreText
+import CoreVideo
 import Foundation
 
 /// A made-up screen for automatic checks (DESKBUOY_FAKE=1), so they never need the real one.
-/// A block moves for 2 seconds, then everything stays still for 3.
+/// A block moves for 2 seconds, then everything stays still for 3. With DESKBUOY_FAKE_CLOCK=1 it always
+/// moves and shows the time as black and white blocks, to measure the delay.
 final class FakeSource: FrameSource {
-    var onPicture: ((Picture) -> Void)?
+    var onPicture: ((CVPixelBuffer) -> Void)?
     var onProblem: ((SourceProblem) -> Void)?
     private let queue: DispatchQueue
     private var timer: DispatchSourceTimer?
 
     init(queue: DispatchQueue) { self.queue = queue }
 
-    func start(width: Int) {
+    func start(width: Int, rate: Int) {
+        let clock = ProcessInfo.processInfo.environment["DESKBUOY_FAKE_CLOCK"] == "1"
         stop()
         let height = width * 10 / 16
         let context = CGContext(
@@ -29,17 +32,32 @@ final class FakeSource: FrameSource {
         }
         var tick = 0
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now(), repeating: 0.1)
+        timer.schedule(deadline: .now(), repeating: clock ? 1 / Double(rate) : 0.1)
         timer.setEventHandler { [weak self] in
-            if tick % 50 < 20 {
+            if clock || tick % 50 < 20 {
                 context.setFillColor(CGColor(gray: 0.95, alpha: 1))
                 context.fill(CGRect(x: 0, y: 0, width: width, height: 30))
                 context.setFillColor(CGColor(red: 0.9, green: 0.4, blue: 0.1, alpha: 1))
                 context.fill(CGRect(x: tick * 9 % (width - 60), y: 4, width: 60, height: 22))
             }
+            if clock {
+                // 16 blocks: milliseconds since 1970, highest bit first.
+                let now = Int(Date().timeIntervalSince1970 * 1000) & 0xFFFF
+                for bit in 0..<16 {
+                    context.setFillColor(CGColor(gray: now >> (15 - bit) & 1 == 1 ? 1 : 0, alpha: 1))
+                    context.fill(CGRect(x: bit * width / 16, y: height / 2 - 32, width: width / 16, height: 64))
+                }
+            }
             tick += 1
-            let pixels = Data(bytes: context.data!, count: width * height * 4)
-            self?.onPicture?(Picture(width: width, height: height, pixels: pixels))
+            var image: CVPixelBuffer?
+            CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA,
+                                [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &image)
+            guard let image else { return }
+            CVPixelBufferLockBaseAddress(image, [])
+            let stride = CVPixelBufferGetBytesPerRow(image), base = CVPixelBufferGetBaseAddress(image)!
+            for y in 0..<height { memcpy(base + y * stride, context.data! + y * width * 4, width * 4) }
+            CVPixelBufferUnlockBaseAddress(image, [])
+            self?.onPicture?(image)
         }
         timer.resume()
         self.timer = timer

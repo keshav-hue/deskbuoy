@@ -13,6 +13,7 @@ final class AppModel: ObservableObject {
     @Published var signedIn = Settings.load().signedIn
     @Published var name = Settings.load().name
     @Published var hasLogin = AuthStore.exists
+    @Published var direct = Settings.load().direct { didSet { Settings.change { $0.direct = direct } } }
     @Published var setupDone = Settings.load().setupDone
     @Published var codesLeft: Int?
     @Published var viewing = false

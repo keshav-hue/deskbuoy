@@ -154,6 +154,8 @@ struct LinkView: View {
             }
         }
         if model.setupDone {
+            Toggle("Send video directly when possible", isOn: $model.direct)
+            note("Faster than the relay. Your devices and an address server (Cloudflare) then see each other's internet address, but only your device gets the picture.")
             HStack {
                 Button("Turn Link Off") { model.turnLinkOff() }
                 Button("Sign Out of Tailscale…") { model.signOut() }

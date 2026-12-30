@@ -6,7 +6,7 @@ import Network
 final class Client {
     private static let maxRequest = 16 * 1024
     private static let maxBody = 2 * 1024
-    private static let maxMessage = 4 * 1024
+    private static let maxMessage = 32 * 1024
 
     private let id: Int
     private let connection: NWConnection
@@ -213,6 +213,7 @@ final class Client {
     func checkLogin() {
         guard isWebSocket, !loggedOut, !server.sessions.isValid(token) else { return }
         loggedOut = true
+        server.stopViewing(id)
         send(opcode: 0x8, Data([0x0F, 0xA1])) { [weak self] in self?.close() }
     }
 
@@ -255,7 +256,10 @@ final class Client {
     private func handle(_ text: String) {
         // Checked on every message, so nothing is answered after a logout.
         guard !loggedOut, server.sessions.isValid(token) else { return checkLogin() }
-        if text == "active" {
+        if text == "hello" {
+            // Tells the page whether it may try direct video, and which server to ask for its address.
+            sendNote(Settings.load().direct && DirectVideo.helper != nil ? "direct:try:" + DirectVideo.addressServer : "direct:off")
+        } else if text == "active" {
             server.sessions.touch(token)
         } else if text.hasPrefix("ping:") {
             send(opcode: 0x1, Data(text.utf8))
@@ -265,12 +269,22 @@ final class Client {
             server.view(self, id: id, width: 1024)
         } else if text == "view:sharp" {
             server.view(self, id: id, width: 1600)
+        } else if text.hasPrefix("rtc:") {
+            server.direct(String(text.dropFirst(4)), from: self, id: id)
+        } else if text == "rtcstop" {
+            server.feed.stopDirect(id: id)
         } else if text == "lock" {
             server.sessions.touch(token)
             server.lock(from: id)
         } else if server.control(text, from: id) {
             server.sessions.touch(token)
         }
+    }
+
+    /// Mouse and keyboard messages from the direct connection. The login is checked again for each one.
+    func receiveDirect(_ text: String) {
+        guard !closed else { return }
+        handle(text)
     }
 
     func sendNote(_ text: String) {

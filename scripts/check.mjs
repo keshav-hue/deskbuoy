@@ -207,6 +207,65 @@ async function control() {
   ok('no control after logout', events().length === m)
 }
 
+// Stands in for the network helper: answers every offer, says it is connected and writes down what it gets.
+const helperCode = `#!${process.execPath}
+const fs = require('fs'), log = process.env.DESKBUOY_HOME + '/helper.log'
+const say = t => fs.appendFileSync(log, t + ' ' + process.pid + '\\n')
+const send = (k, t) => { const b = Buffer.from(t), h = Buffer.alloc(5); h.writeUInt32BE(b.length + 1); h[4] = k.charCodeAt(0); process.stdout.write(Buffer.concat([h, b])) }
+let buf = Buffer.alloc(0)
+say('start')
+process.stdin.on('data', d => { buf = Buffer.concat([buf, d]); while (buf.length >= 5) { const n = buf.readUInt32BE(0); if (buf.length < 4 + n) break; const k = String.fromCharCode(buf[4]), c = buf.subarray(5, 4 + n); buf = buf.subarray(4 + n)
+  if (k === 'V') say('video' + (c.subarray(8, 12).equals(Buffer.from([0, 0, 0, 1])) ? '' : '-bad') + (c[12] % 32 === 7 ? '-full' : ''))
+  if (k === 'S') { const s = JSON.parse(c); say('signal'); if (s.type === 'offer') { send('S', '{"type":"answer","sdp":"x"}'); if (s.sdp !== 'slow') send('C', '') } if (s.crash) process.exit(1); if (s.input) send('I', s.input); if (s.garbage) process.stdout.write(Buffer.alloc(64, 255)); if (s.key) send('K', '') } } })
+process.stdin.on('end', () => process.exit())
+`
+
+async function direct() {
+  const home = newHome(), { codes } = setup(home), port = 8799, helper = home + '/helper.cjs'
+  fs.writeFileSync(helper, helperCode, { mode: 0o700 })
+  const server = await start(port, home, { DESKBUOY_LINK: helper }), cookie = cookieOf(await login(port, password, codes[0]))
+  const lines = () => { try { return fs.readFileSync(home + '/helper.log', 'utf8').split('\n').filter(Boolean) } catch { return [] } }
+  const running = () => [...new Set(lines().map(l => +l.split(' ')[1]))].filter(p => { try { process.kill(p, 0); return true } catch { return false } })
+  const until = async (test, ms = 3000) => { for (let i = 0; i < ms / 50; i++) { if (test()) return true; await sleep(50) } return false }
+  const count = (s, t) => s.buf.toString('latin1').split(t).length - 1
+  const events = () => server.log.split('EVENT').length - 1
+  const offer = msg('rtc:{"type":"offer","sdp":"x"}')
+  const open = async view => { const s = ws(port, cookie); await sleep(250); if (view) { s.write(msg('view:fast')); await sleep(250) } return s }
+
+  const early = await open(false); early.write(offer); await sleep(400)
+  ok('direct video needs an active viewer', lines().length === 0 && count(early, 'direct:off') === 1)
+  const a = await open(true); a.write(msg('hello')); a.write(offer)
+  ok('page is told it may try direct video', await until(() => count(a, 'direct:try:') === 1))
+  ok('direct video starts', await until(() => count(a, 'direct:on') === 1 && count(a, 'rtc:{"type":"answer"') === 1))
+  ok('video is sent, starting with a complete picture', await until(() => lines().some(l => l.startsWith('video'))) && lines().find(l => l.startsWith('video')).startsWith('video-full') && !lines().some(l => l.includes('bad')))
+  const pictures = updates(a).length; await sleep(1500)
+  ok('pictures stop meanwhile', updates(a).length === pictures)
+  let n = events(); a.write(msg('rtc:{"input":"click:1:1:left:1:-"}'))
+  ok('control works over the direct connection', await until(() => events() === n + 3))
+  a.write(msg('rtc:{"crash":1}'))
+  ok('pictures return when direct video fails', await until(() => count(a, 'direct:off') === 1 && updates(a).length > pictures))
+  a.write(offer); await until(() => count(a, 'direct:on') === 2); a.write(msg('rtc:{"garbage":1}'))
+  ok('nonsense from the helper ends only direct video', await until(() => count(a, 'direct:off') === 2) && !a.gone && server.exitCode === null)
+  a.write(offer); a.write(offer); a.write(offer); await sleep(700)
+  ok('only one helper per viewer', running().length === 1, running().length)
+  const b = await open(true)
+  ok('a new viewer ends the old direct video', await until(() => a.gone && running().length === 0))
+  b.write(offer); await until(() => running().length === 1)
+  b.write(msg('rtcstop')); ok('the page can stop it', await until(() => running().length === 0))
+  b.write(offer); await until(() => count(b, 'direct:on') === 2)
+  await req(port, 'POST', '/logout', { 'X-Deskbuoy': 1, Cookie: cookie })
+  ok('logout ends direct video at once', await until(() => running().length === 0, 500))
+  n = events(); b.write(msg('rtc:{"input":"click:1:1:left:1:-"}')); await sleep(300)
+  ok('no control after that', events() === n)
+  const again = cookieOf(await login(port, password, codes[1])), c = ws(port, again); await sleep(250)
+  c.write(msg('view:fast')); await sleep(200); c.write(offer); await until(() => running().length === 1)
+  fs.writeFileSync(home + '/settings.json', '{"direct":false}')
+  ok('switching it off ends it', await until(() => running().length === 0, 7000))
+  c.write(offer); await sleep(400); ok('and keeps it off', running().length === 0)
+  fs.writeFileSync(home + '/settings.json', '{"direct":true}'); c.write(offer); await until(() => running().length === 1)
+  server.kill('SIGKILL'); ok('helper never outlives the server', await until(() => running().length === 0))
+}
+
 async function timing() {
   const home = newHome(), { codes } = setup(home), port = 8792
   const server = await start(port, home, { DESKBUOY_IDLE_SECONDS: 8 })
@@ -223,7 +282,7 @@ async function timing() {
   ok('recovers after the limit', (await req(port, 'GET', '/')).status === 200 && server.exitCode === null)
 }
 
-try { await Promise.all([basics(), viewing(), control(), timing()]) } catch (e) { failed++; console.log('FAIL', e) }
+try { await Promise.all([basics(), viewing(), control(), direct(), timing()]) } catch (e) { failed++; console.log('FAIL', e) }
 servers.forEach(s => s.kill())
 console.log(failed ? `${failed} FAILED` : 'All checks passed')
 process.exit(failed ? 1 : 0)

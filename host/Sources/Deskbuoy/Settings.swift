@@ -10,6 +10,8 @@ struct Settings: Codable {
     var build = ""
     /// Who signed it. macOS keeps permissions as long as this stays the same.
     var signer = ""
+    /// Send video straight to the browser when the networks allow it.
+    var direct = true
     /// Set just before the app restarts itself, so the window comes back.
     var openWindow = false
 
@@ -24,6 +26,7 @@ struct Settings: Codable {
         signedIn = try saved.decodeIfPresent(Bool.self, forKey: .signedIn) ?? signedIn
         openWindow = try saved.decodeIfPresent(Bool.self, forKey: .openWindow) ?? openWindow
         build = try saved.decodeIfPresent(String.self, forKey: .build) ?? build
+        direct = try saved.decodeIfPresent(Bool.self, forKey: .direct) ?? direct
         signer = try saved.decodeIfPresent(String.self, forKey: .signer) ?? signer
     }
 

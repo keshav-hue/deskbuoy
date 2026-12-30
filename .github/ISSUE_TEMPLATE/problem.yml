@@ -1,0 +1,15 @@
+name: Problem or idea
+description: Something does not work, or something is missing
+body:
+  - type: markdown
+    attributes: {value: "**Security problem?** Please use Report a vulnerability on the Security tab instead."}
+  - type: textarea
+    id: what
+    attributes: {label: What happened, or what would help you?}
+    validations: {required: true}
+  - type: input
+    id: version
+    attributes: {label: Deskbuoy and macOS version}
+  - type: textarea
+    id: log
+    attributes: {label: Last lines of the log, description: "~/Library/Logs/Deskbuoy.log. Remove your address and anything private."}

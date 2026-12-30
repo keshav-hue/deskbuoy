@@ -17,7 +17,7 @@
   button.on { background: #2f6fa8; border-color: #6aa5d8; }
   [hidden] { display: none !important; }
   #stage { position: relative; flex: 1; overflow: hidden; background: #000; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-  canvas { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+  canvas, video { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
   #mark { position: absolute; width: 36px; height: 36px; margin: -20px 0 0 -20px; border: 2px solid #ff9c40; border-radius: 50%; opacity: 0; pointer-events: none; }
   #typing { position: fixed; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; font-size: 16px; }
 </style>
@@ -47,7 +47,7 @@
     <button type="button" data-key="return">return</button>
     <button type="button" id="lock">Lock Mac</button>
   </div>
-  <div id="stage"><canvas id="screen" width="1024" height="640"></canvas><div id="mark"></div></div>
+  <div id="stage"><canvas id="screen" width="1024" height="640"></canvas><video id="video" muted autoplay playsinline hidden></video><div id="mark"></div></div>
 </div>
 <script>
 // Keep this file to ES5: iOS 12 Safari cannot parse newer JavaScript.
@@ -65,6 +65,8 @@
   function status(text, bad) { byId('status').textContent = text; byId('status').className = bad ? 'bad' : ''; }
   function notice(text, bad) { noticeUntil = Date.now() + 5000; status(text, bad); }
   function send(text) { if (ws && ws.readyState === 1) { ws.send(text); } }
+  // Mouse and keyboard messages take the direct connection when there is one.
+  function control(text) { if (direct && channel && channel.readyState === 'open') { channel.send(text); } else { send(text); } }
 
   window.onerror = function (message) { status('Page error: ' + message, true); };
 
@@ -89,6 +91,7 @@
       viewOnly = false;
       status('Connected. Waiting for the screen…');
       send('view:' + mode);
+      send('hello');
       send('ping:' + Date.now());
     };
     socket.onmessage = function (event) {
@@ -102,6 +105,16 @@
         pingMs = Date.now() - Number(event.data.slice(5));
       } else if (event.data.indexOf('control:') === 0) {
         viewOnly = event.data === 'control:off';
+      } else if (event.data.indexOf('direct:try:') === 0) {
+        addressServer = event.data.slice(11);
+        tryDirect();
+      } else if (event.data === 'direct:on') {
+        serverDirect = true;
+        showDirect();
+      } else if (event.data === 'direct:off') {
+        endDirect();
+      } else if (event.data.indexOf('rtc:') === 0) {
+        gotSignal(JSON.parse(event.data.slice(4)));
       } else if (event.data === 'locked') {
         notice('The Mac is locked.');
       } else if (event.data === 'lockfailed') {
@@ -117,6 +130,7 @@
       if (event.code === 4002 && socket === ws) {
         ws = null;
         stopped = true;
+        endDirect();
         status('Opened somewhere else.', true);
         byId('again').hidden = false;
         return;
@@ -129,6 +143,7 @@
     if (socket !== ws) { return; }
     ws = null;
     updates = [];
+    endDirect();
     status(socket.wasOpen ? 'Connection lost. Reconnecting…' : 'Cannot reach the Mac. Trying again…', true);
     if (!socket.wasOpen) { checkLogin(); }
     retryTimer = setTimeout(connect, retryDelay);
@@ -142,6 +157,98 @@
     request.onload = function () { if (request.status === 401) { location.reload(); } };
     request.send();
   }
+
+  // ---- Direct video: straight from the Mac when the networks allow it. The pictures stay until it works.
+  var video = byId('video'), peer = null, channel = null, direct = false, serverDirect = false;
+  var addressServer = '', waitingAddresses = null, directTimer = null, directHeard = 0, directMs = 0, tries = 0;
+
+  function tryDirect() {
+    clearTimeout(directTimer);
+    if (!window.RTCPeerConnection || !ws || peer) { return; }
+    var mine;
+    try {
+      mine = new RTCPeerConnection(addressServer ? { iceServers: [{ urls: addressServer }] } : {});
+      peer = mine;
+      channel = mine.createDataChannel('input');
+      if (mine.addTransceiver) { mine.addTransceiver('video', { direction: 'recvonly' }); }
+    } catch (error) { endDirect(); return; }
+    waitingAddresses = [];
+    tries += 1;
+    channel.onmessage = function (event) {
+      if (mine !== peer || typeof event.data !== 'string' || event.data.indexOf('ping:') !== 0) { return; }
+      directHeard = Date.now();
+      directMs = directHeard - Number(event.data.slice(5));
+    };
+    mine.onicecandidate = function (event) {
+      if (mine === peer && event.candidate && event.candidate.candidate) {
+        send('rtc:' + JSON.stringify({ candidate: event.candidate }));
+      }
+    };
+    mine.ontrack = function (event) {
+      if (mine !== peer) { return; }
+      // Show each picture at once instead of collecting a few first.
+      if (event.receiver) {
+        if ('jitterBufferTarget' in event.receiver) { event.receiver.jitterBufferTarget = 0; }
+        if ('playoutDelayHint' in event.receiver) { event.receiver.playoutDelayHint = 0; }
+      }
+      video.srcObject = event.streams[0] || new MediaStream([event.track]);
+      var playing = video.play();
+      if (playing && playing.catch) { playing.catch(function () {}); }
+    };
+    mine.createOffer(mine.addTransceiver ? {} : { offerToReceiveVideo: true }).then(function (offer) {
+      return mine.setLocalDescription(offer).then(function () {
+        if (mine === peer) { send('rtc:' + JSON.stringify({ type: 'offer', sdp: offer.sdp })); }
+      });
+    }).catch(function () { if (mine === peer) { giveUpDirect(); } });
+    directTimer = setTimeout(function () { if (mine === peer && !direct) { giveUpDirect(); } }, 8000);
+  }
+
+  function gotSignal(signal) {
+    var mine = peer;
+    if (!mine) { return; }
+    if (signal.type === 'answer') {
+      mine.setRemoteDescription(new RTCSessionDescription(signal)).then(function () {
+        if (mine !== peer) { return; }
+        waitingAddresses.forEach(addAddress);
+        waitingAddresses = null;
+      }).catch(function () { if (mine === peer) { giveUpDirect(); } });
+    } else if (signal.candidate) {
+      if (waitingAddresses) { waitingAddresses.push(signal.candidate); } else { addAddress(signal.candidate); }
+    }
+  }
+  function addAddress(candidate) { peer.addIceCandidate(new RTCIceCandidate(candidate)).catch(function () {}); }
+
+  // Switch only when the Mac sends video and a picture has really arrived.
+  function showDirect() {
+    if (direct || !peer || !serverDirect || !video.videoWidth) { return; }
+    clearTimeout(directTimer);
+    direct = true;
+    directHeard = Date.now();
+    problem = '';
+    video.hidden = false;
+    canvas.hidden = true;
+    place();
+  }
+  video.addEventListener('loadeddata', showDirect);
+  video.addEventListener('resize', function () { showDirect(); place(); });
+
+  function giveUpDirect() { send('rtcstop'); endDirect(); }
+
+  function endDirect() {
+    clearTimeout(directTimer);
+    if (peer) { try { peer.close(); } catch (error) { /* already closed */ } }
+    peer = null; channel = null; serverDirect = false; waitingAddresses = null;
+    video.srcObject = null;
+    if (direct) { direct = false; tries = 0; video.hidden = true; canvas.hidden = false; place(); }
+    // Networks change, so try again later, less and less often.
+    if (addressServer && ws) { directTimer = setTimeout(tryDirect, Math.min(15000 * Math.pow(2, tries), 300000)); }
+  }
+
+  setInterval(function () {
+    if (!direct) { return; }
+    if (Date.now() - directHeard > 4000) { giveUpDirect(); return; }
+    if (channel && channel.readyState === 'open') { channel.send('ping:' + Date.now()); }
+  }, 1000);
 
   // Updates are drawn strictly in order, so an older part can never cover a newer one.
   function drawNext() {
@@ -182,7 +289,9 @@
     if (Date.now() - ws.lastHeard > 12000) { var dead = ws; dead.close(); lost(dead); return; }
     send('ping:' + Date.now());
     if (viewOnly && !problem && Date.now() > noticeUntil) { status('View only: allow Deskbuoy on the Mac under System & App Protection Override.', true); return; }
-    if (!problem && received && Date.now() > noticeUntil) { status('Live · ' + pingMs + ' ms · ' + (received / 1e6).toFixed(1) + ' MB used'); }
+    if (!problem && (received || direct) && Date.now() > noticeUntil) {
+      status(direct ? 'Direct · ' + directMs + ' ms' : 'Relay · ' + pingMs + ' ms · ' + (received / 1e6).toFixed(1) + ' MB');
+    }
   }, 2000);
 
   byId('mode').onclick = function () {
@@ -212,19 +321,23 @@
   // ---- Where the screen sits on the page. zoom 1 fits it all; more is closer.
   var stage = byId('stage'), zoom = 1, panX = 0, panY = 0;
 
-  function fit() { return Math.min(stage.clientWidth / canvas.width, stage.clientHeight / canvas.height); }
+  function shown() {
+    return direct && video.videoWidth ? { box: video, width: video.videoWidth, height: video.videoHeight }
+      : { box: canvas, width: canvas.width, height: canvas.height };
+  }
+  function fit() { var on = shown(); return Math.min(stage.clientWidth / on.width, stage.clientHeight / on.height); }
 
   function place() {
-    var scale = fit() * zoom, width = canvas.width * scale, height = canvas.height * scale;
+    var on = shown(), scale = fit() * zoom, width = on.width * scale, height = on.height * scale;
     panX = width <= stage.clientWidth ? (stage.clientWidth - width) / 2 : Math.max(stage.clientWidth - width, Math.min(0, panX));
     panY = height <= stage.clientHeight ? 0 : Math.max(stage.clientHeight - height, Math.min(0, panY));
-    canvas.style.transform = 'translate(' + panX + 'px,' + panY + 'px) scale(' + scale + ')';
+    on.box.style.transform = 'translate(' + panX + 'px,' + panY + 'px) scale(' + scale + ')';
   }
 
   function position(touch) {
-    var box = stage.getBoundingClientRect(), scale = fit() * zoom;
-    var x = (touch.clientX - box.left - panX) / (canvas.width * scale);
-    var y = (touch.clientY - box.top - panY) / (canvas.height * scale);
+    var box = stage.getBoundingClientRect(), scale = fit() * zoom, on = shown();
+    var x = (touch.clientX - box.left - panX) / (on.width * scale);
+    var y = (touch.clientY - box.top - panY) / (on.height * scale);
     return { x: touch.clientX, y: touch.clientY, inside: x >= 0 && x <= 1 && y >= 0 && y <= 1,
       at: Math.round(Math.max(0, Math.min(1, x)) * 10000) + ':' + Math.round(Math.max(0, Math.min(1, y)) * 10000) };
   }
@@ -274,23 +387,23 @@
   function endTouch() {
     if (!touch) { return; }
     clearTimeout(touch.timer);
-    if (touch.state === 'drag') { flush(); send('up:' + touch.last.at); }
+    if (touch.state === 'drag') { flush(); control('up:' + touch.last.at); }
     touch = null;
   }
 
-  // Moves are grouped, at most 20 a second, to keep up on a slow link.
+  // Moves are grouped, at most 20 a second through the relay and 60 a second directly.
   var move = null, moveTimer = null;
   function flush() {
     clearTimeout(moveTimer);
     moveTimer = null;
     if (!move) { return; }
-    if (move.drag) { send('drag:' + move.drag); } else {
+    if (move.drag) { control('drag:' + move.drag); } else {
       var dx = Math.round(move.dx), dy = Math.round(move.dy);
-      if (dx || dy) { send('scroll:' + move.at + ':' + dx + ':' + dy); }
+      if (dx || dy) { control('scroll:' + move.at + ':' + dx + ':' + dy); }
     }
     move = null;
   }
-  function later() { if (!moveTimer) { moveTimer = setTimeout(flush, 50); } }
+  function later() { if (!moveTimer) { moveTimer = setTimeout(flush, direct ? 16 : 50); } }
   function scroll(at, dx, dy) {
     if (!move) { move = { at: at, dx: 0, dy: 0 }; }
     move.dx = Math.max(-4000, Math.min(4000, move.dx + dx));
@@ -330,12 +443,12 @@
     var spot = position(event.touches[0]);
     if ((touch.state === 'tap' || touch.state === 'held') && Math.abs(spot.x - touch.start.x) + Math.abs(spot.y - touch.start.y) > 10) {
       clearTimeout(touch.timer);
-      if (touch.state === 'held') { touch.state = 'drag'; send('down:' + touch.start.at + ':1:' + takeMods()); } else { touch.state = 'scroll'; }
+      if (touch.state === 'held') { touch.state = 'drag'; control('down:' + touch.start.at + ':1:' + takeMods()); } else { touch.state = 'scroll'; }
     }
     if (touch.state === 'drag') { move = { drag: spot.at }; later(); }
     if (touch.state === 'scroll') {
       // About 1440 screen points across, so the page follows the finger.
-      var points = 1440 / (canvas.width * fit() * zoom);
+      var points = 1440 / (shown().width * fit() * zoom);
       scroll(touch.start.at, (spot.x - touch.last.x) * points, (spot.y - touch.last.y) * points);
     }
     if (touch.state === 'drag' || touch.state === 'scroll') { touch.last = spot; }
@@ -347,10 +460,10 @@
     if (!touch) { return; }
     if (touch.state === 'tap') {
       var count = tapCount(touch.start);
-      send('click:' + lastTap.at + ':left:' + count + ':' + takeMods());
+      control('click:' + lastTap.at + ':left:' + count + ':' + takeMods());
       mark(touch.start);
     } else if (touch.state === 'held') {
-      send('click:' + touch.start.at + ':right:1:' + takeMods());
+      control('click:' + touch.start.at + ':right:1:' + takeMods());
     }
     endTouch();
   }, { passive: false });
@@ -367,18 +480,18 @@
     // Control-click arrives again as a right click.
     if (event.button !== 0 || event.ctrlKey || !spot.inside) { return; }
     mouseDown = true;
-    send('down:' + spot.at + ':' + Math.max(1, Math.min(3, event.detail || 1)) + ':' + takeMods(held(event)));
+    control('down:' + spot.at + ':' + Math.max(1, Math.min(3, event.detail || 1)) + ':' + takeMods(held(event)));
   });
   window.addEventListener('mousemove', function (event) {
     if (mouseDown) { move = { drag: position(event).at }; later(); }
   });
   window.addEventListener('mouseup', function (event) {
-    if (mouseDown) { mouseDown = false; flush(); send('up:' + position(event).at); }
+    if (mouseDown) { mouseDown = false; flush(); control('up:' + position(event).at); }
   });
   stage.addEventListener('contextmenu', function (event) {
     event.preventDefault();
     var spot = position(event);
-    if (spot.inside) { send('click:' + spot.at + ':right:1:' + takeMods()); }
+    if (spot.inside) { control('click:' + spot.at + ':right:1:' + takeMods()); }
   });
   stage.addEventListener('wheel', function (event) {
     event.preventDefault();
@@ -398,11 +511,11 @@
   function typed() {
     var value = typing.value;
     if (composing) { return; }
-    if (value.length < REST.length) { send('key:delete:' + takeMods()); }
+    if (value.length < REST.length) { control('key:delete:' + takeMods()); }
     if (value.length > REST.length) {
       // The iPhone turns straight quotes into curly ones, which would break passwords.
       var text = value.slice(REST.length).replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').slice(0, 500);
-      send('text:' + takeMods() + ':' + text);
+      control('text:' + takeMods() + ':' + text);
     }
     rest();
   }
@@ -413,10 +526,10 @@
     active();
     if (KEYS[event.key]) {
       event.preventDefault();
-      send('key:' + KEYS[event.key] + ':' + takeMods(held(event)));
+      control('key:' + KEYS[event.key] + ':' + takeMods(held(event)));
     } else if ((event.metaKey || event.ctrlKey) && event.key.length === 1) {
       event.preventDefault();
-      send('text:' + takeMods(held(event)) + ':' + event.key.toLowerCase());
+      control('text:' + takeMods(held(event)) + ':' + event.key.toLowerCase());
     }
   });
   typing.addEventListener('focus', function () { rest(); setTimeout(function () { window.scrollTo(0, 0); layout(); }, 300); });
@@ -434,7 +547,7 @@
     button.onclick = function () {
       var mod = button.getAttribute('data-mod'), key = button.getAttribute('data-key');
       if (mod) { mods[mod] = !mods[mod]; showMods(); }
-      if (key) { send('key:' + key + ':' + takeMods()); }
+      if (key) { control('key:' + key + ':' + takeMods()); }
     };
   });
   byId('lock').onclick = function () { mods = {}; showMods(); notice('Locking…'); send('lock'); };
