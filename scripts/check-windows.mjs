@@ -102,7 +102,7 @@ async function browse(code, direct) {
     let id = 0; const wait = {}
     cdp.onmessage = m => { const d = JSON.parse(m.data); wait[d.id]?.(d.result?.result?.value ?? JSON.stringify(d.result || d.error)) }
     const run = expression => new Promise(r => { wait[++id] = r; cdp.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, awaitPromise: true } })) })
-    await sleep(1000)
+    await until(async () => await run(`document.readyState === 'complete' && !!document.getElementById('submit')`) === true, 20000)
     await run(`document.getElementById('password').value='${password}';document.getElementById('code').value='${code}';document.getElementById('submit').click()`)
     await until(async () => await run(`!!document.getElementById('screen')`) === true)
     if (direct) await until(async () => await run(`!document.getElementById('video').hidden`) === true, 12000)
