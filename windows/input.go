@@ -4,6 +4,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"deskbuoy/windows/win"
 )
 
 // Modifier keys, in the page's letters: c, s, o, t, w.
@@ -11,7 +13,7 @@ type mods struct{ ctrl, shift, alt, win bool }
 
 // hands moves the real mouse and presses the real keys, or only writes down what it would do.
 type hands interface {
-	size() (width, height int)
+	screen() win.Screen // the one that is shown
 	move(x, y int, m mods)
 	button(x, y int, right, down bool, count int, m mods)
 	drag(x, y int)
@@ -93,8 +95,8 @@ func (in *input) point(x, y string) (px, py int, ok bool) {
 	if !okX || !okY {
 		return 0, 0, false
 	}
-	width, height := in.hands.size()
-	return (width - 1) * nx / 10000, (height - 1) * ny / 10000, true
+	s := in.hands.screen()
+	return s.X + (s.Width-1)*nx/10000, s.Y + (s.Height-1)*ny/10000, true
 }
 
 // handle returns false if the message is not a valid input message.

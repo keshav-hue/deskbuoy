@@ -43,6 +43,11 @@ func newWindowsEncoder(width, height, bitrate int) (encoder, error) {
 	return &windowsEncoder{e}, nil
 }
 
+type windowsSound struct{ *win.Loopback }
+
+func (s windowsSound) next(frame []float32) error { return s.Next(frame) }
+func (s windowsSound) close()                     { s.Close() }
+
 type windowsEncoder struct{ *win.Encoder }
 
 func (e *windowsEncoder) Close() {
@@ -104,11 +109,20 @@ func runApp() {
 	hidden := func(c *exec.Cmd) {
 		c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
 	}
+	screens := &displays{list: win.Screens}
 	a.server = newServer(&feed{
-		newSource:  func() source { return &screenSource{} },
+		newSource:  func() source { return &screenSource{displays: screens} },
 		newEncoder: newWindowsEncoder,
 		newDirect:  func(onEvent func(byte, []byte)) *directVideo { return startDirect(helper, hidden, onEvent) },
-	}, newInput(&realHands{}))
+		newSound: func() (soundSource, error) {
+			l, err := win.NewLoopback()
+			if err != nil {
+				return nil, err
+			}
+			return windowsSound{l}, nil
+		},
+	}, newInput(&realHands{displays: screens}))
+	a.server.displays, a.server.clipboard, a.server.picker, a.server.locked = screens, realClipboard{}, realPicker{}, win.Locked
 	a.server.onViewing = func(on bool) { go a.viewingChanged(on) }
 	a.link = &link{helper: helper, folder: filepath.Join(dataFolder, "tailscale"), port: port(),
 		state: linkState{Kind: "off"}, onChange: func(linkState) { a.changed() },
@@ -245,12 +259,13 @@ type uiState struct {
 	Startup   bool      `json:"startup"`
 	Awake     bool      `json:"awake"`
 	Direct    bool      `json:"direct"`
+	Files     bool      `json:"files"`
 }
 
 func (a *app) state() uiState {
 	s, link := loadSettings(), a.link.current()
 	out := uiState{Version: version, HasLogin: hasLogin(), SetupDone: s.SetupDone, Viewing: a.server.isViewed(), Link: link,
-		Name: s.Name, SignedIn: s.SignedIn, Startup: startsAtSignIn(), Awake: s.Awake, Direct: s.Direct}
+		Name: s.Name, SignedIn: s.SignedIn, Startup: startsAtSignIn(), Awake: s.Awake, Direct: s.Direct, Files: s.Files}
 	if out.HasLogin {
 		auth, err := loadAuth()
 		out.Broken, out.CodesLeft = err != nil, len(auth.Codes)
@@ -332,6 +347,8 @@ func (a *app) act(name, value string) {
 		a.changed()
 	case "direct":
 		changeSettings(func(s *settings) { s.Direct = value == "on" })
+	case "files":
+		changeSettings(func(s *settings) { s.Files = value == "on" })
 	case "logout":
 		if err := logoutEveryone(); err != nil {
 			a.say(err.Error(), true)

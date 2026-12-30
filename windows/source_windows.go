@@ -8,13 +8,15 @@ import (
 	"deskbuoy/windows/win"
 )
 
-// screenSource takes pictures of the main screen: the fast way if the graphics card allows it, otherwise
+// screenSource takes pictures of the chosen screen: the fast way if the graphics card allows it, otherwise
 // the simple way.
 type screenSource struct {
-	fast    *win.Duplication
-	slow    *win.GDICapture
-	opened  time.Time // when the fast way was opened
-	retryAt time.Time // when to try the fast way again
+	displays *displays
+	screen   win.Screen
+	fast     *win.Duplication
+	slow     *win.GDICapture
+	opened   time.Time // when the fast way was opened
+	retryAt  time.Time // when to try the fast way again
 
 	base    *win.Picture // the last picture, without the pointer
 	painter win.CursorPainter
@@ -31,7 +33,7 @@ func (s *screenSource) close() {
 	if s.slow != nil {
 		s.slow.Close()
 	}
-	*s = screenSource{painter: s.painter}
+	*s = screenSource{displays: s.displays, painter: s.painter}
 }
 
 func (s *screenSource) next(longest int, wait time.Duration) (*win.Picture, string) {
@@ -46,6 +48,11 @@ func (s *screenSource) next(longest int, wait time.Duration) (*win.Picture, stri
 	if s.problem != "" {
 		s.base = nil
 		return nil, s.problem
+	}
+	// Also notices when a screen was plugged in, moved or changed its size.
+	if screen, _, _ := s.displays.current(); screen != s.screen {
+		s.close()
+		s.screen = screen
 	}
 	picture, err := s.grab(wait)
 	if err != nil {
@@ -70,6 +77,8 @@ func (s *screenSource) next(longest int, wait time.Duration) (*win.Picture, stri
 	// Draw the pointer into a copy, because the picture itself is used again when only the mouse moves.
 	whole := *s.base
 	whole.Pixels = append([]byte(nil), s.base.Pixels...)
+	cursor.X -= s.screen.X
+	cursor.Y -= s.screen.Y
 	s.painter.Paint(&whole, cursor)
 	width, height := win.Fit(whole.Width, whole.Height, longest)
 	if width == whole.Width && height == whole.Height {
@@ -80,9 +89,9 @@ func (s *screenSource) next(longest int, wait time.Duration) (*win.Picture, stri
 
 // grab returns nil if the screen did not change.
 func (s *screenSource) grab(wait time.Duration) (*win.Picture, error) {
-	width, height := win.MainScreen()
+	width, height := s.screen.Width, s.screen.Height
 	if s.fast == nil && time.Now().After(s.retryAt) {
-		d, err := win.NewDuplication()
+		d, err := win.NewDuplication(s.screen)
 		if err != nil {
 			s.retryAt = time.Now().Add(10 * time.Second)
 		} else {
@@ -107,7 +116,7 @@ func (s *screenSource) grab(wait time.Duration) (*win.Picture, error) {
 		}
 	}
 	if s.slow == nil {
-		c, err := win.NewGDICapture()
+		c, err := win.NewGDICapture(s.screen)
 		if err != nil {
 			return nil, err
 		}

@@ -40,6 +40,7 @@ type feed struct {
 	newSource  func() source
 	newEncoder func(width, height, bitrate int) (encoder, error)
 	newDirect  func(onEvent func(kind byte, content []byte)) *directVideo
+	newSound   func() (soundSource, error)
 	mu         sync.Mutex
 	viewer     *viewer
 }
@@ -52,16 +53,17 @@ type viewer struct {
 	wake    chan struct{}
 
 	// Guarded by the feed's lock:
-	width    int
-	restart  bool
-	onTheWay []int // sizes of updates the phone has not drawn yet
-	direct   *directVideo
-	isDirect bool // the browser is connected and gets video instead of pictures
-	wantsKey bool
-	bitrate  int
-	small    bool
-	resized  time.Time
-	event    func(kind byte, content []byte)
+	width     int
+	restart   bool
+	onTheWay  []int // sizes of updates the phone has not drawn yet
+	direct    *directVideo
+	isDirect  bool // the browser is connected and gets video instead of pictures
+	wantsKey  bool
+	bitrate   int
+	small     bool
+	resized   time.Time
+	event     func(kind byte, content []byte)
+	soundStop chan struct{} // closed to end the sound
 
 	// Used only by the viewer's own goroutine:
 	latest, shown *win.Picture
@@ -85,6 +87,15 @@ func (f *feed) view(id, width int, update func([]byte), problem func(string)) {
 		stop: make(chan struct{}), wake: make(chan struct{}, 1)}
 	f.viewer = v
 	go f.run(v)
+}
+
+// screenChanged starts over with the screen that was just chosen.
+func (f *feed) screenChanged(id int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if v := f.viewer; v != nil && v.id == id {
+		v.restart, v.wantsKey = true, true
+	}
 }
 
 func (f *feed) ready(id int) {

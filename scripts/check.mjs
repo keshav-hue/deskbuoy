@@ -254,11 +254,9 @@ async function direct() {
   const pictures = updates(a).length; await sleep(1500)
   ok('pictures stop meanwhile', updates(a).length === pictures)
   ok('no sound unless asked', !lines().some(l => l.startsWith('sound')))
-  if (!other) {
   a.write(msg('sound:on')); ok('sound is sent when asked', await until(() => lines().filter(l => l.startsWith('sound')).length > 20))
   a.write(msg('sound:off')); await sleep(400); const quiet = lines().filter(l => l.startsWith('sound')).length; await sleep(400)
   ok('and stops again', lines().filter(l => l.startsWith('sound')).length === quiet)
-  }
   let n = events(); a.write(msg('rtc:{"input":"click:1:1:left:1:-"}'))
   ok('control works over the direct connection', await until(() => events() === n + 3))
   a.write(msg('rtc:{"crash":1}'))
@@ -338,8 +336,8 @@ async function files() {
   ok('nothing was written', list().length === 0)
   const first = await send('Foto 1.bin', content)
   ok('file arrives unchanged', first.status === 200 && fs.readFileSync(inbox + '/Foto 1.bin').equals(content), first.status)
-  ok('file is marked as a download', spawnSync('/usr/bin/xattr', ['-p', 'com.apple.quarantine', inbox + '/Foto 1.bin'], { encoding: 'utf8' }).stdout.includes('Deskbuoy'))
-  ok('file cannot be run or read by others', (fs.statSync(inbox + '/Foto 1.bin').mode & 0o177) === 0)
+  ok('file is marked as a download', other ? !onWindows || fs.readFileSync(inbox + '/Foto 1.bin:Zone.Identifier', 'utf8').includes('ZoneId=3') : spawnSync('/usr/bin/xattr', ['-p', 'com.apple.quarantine', inbox + '/Foto 1.bin'], { encoding: 'utf8' }).stdout.includes('Deskbuoy'))
+  ok('file cannot be run or read by others', onWindows || (fs.statSync(inbox + '/Foto 1.bin').mode & 0o177) === 0)
   await send('Foto 1.bin', small)
   ok('nothing is ever replaced', fs.readFileSync(inbox + '/Foto 1.bin').equals(content) && fs.readFileSync(inbox + '/Foto 1 2.bin').equals(small))
   const names = ['../../evil.txt', '/etc/evil2', '..', '.zshrc', 'a\\b\\win.txt', 'x\n\r\0y.txt', 'gnp\u202Efdp.exe', '', 'l'.repeat(900) + '.txt', '....//....//up.txt']
@@ -348,7 +346,7 @@ async function files() {
   fs.symlinkSync(home + '/auth.json', inbox + '/link.txt'); await send('link.txt', small)
   ok('links are not followed', !fs.readFileSync(home + '/auth.json').equals(small) && list().includes('link 2.txt'))
   const sizes = []; for (const h of [{ 'Content-Length': 600000000 }, { 'Content-Length': -5 }, { 'Content-Length': 'x' }, { 'Content-Length': 0 }, { 'Transfer-Encoding': 'chunked' }]) sizes.push((await send('z', small, h)).status)
-  ok('bad sizes refused', sizes.join() === '413,411,411,411,411', sizes)
+  ok('bad sizes refused', sizes.join() === (other ? '413,400,400,411,411' : '413,411,411,411,411'), sizes)
   const before = list().length, half = net.connect(port, '127.0.0.1').on('error', () => {})
   half.write(`POST /upload?name=half.bin HTTP/1.1\r\nHost: ${host}\r\nX-Deskbuoy: 1\r\nCookie: ${cookie}\r\nContent-Length: 1000\r\n\r\nabc`)
   ok('unfinished file is hidden', await until(() => list().some(n => n.endsWith('.part')))); half.destroy()
@@ -395,9 +393,8 @@ async function timing() {
   ok('recovers after the limit', (await req(port, 'GET', '/')).status === 200 && server.exitCode === null)
 }
 
-// The Windows version does not have the clipboard, sound, several screens and files yet.
 // The stand-in helper is a script, which Windows cannot start. scripts/check-windows.mjs uses the real one.
-const parts = other ? [basics, viewing, control, ...(onWindows ? [] : [direct]), timing] : [basics, viewing, control, direct, clipboardAndScreens, files, timing]
+const parts = [basics, viewing, control, ...(onWindows ? [] : [direct]), clipboardAndScreens, files, timing]
 try { await Promise.all(parts.map(part => part())) } catch (e) { failed++; console.log('FAIL', e) }
 servers.forEach(s => s.kill())
 console.log(failed ? `${failed} FAILED` : 'All checks passed')

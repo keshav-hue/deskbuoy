@@ -110,6 +110,7 @@ func (f *feed) stopDirect(id int) {
 
 // endDirect goes back to pictures. Call with the feed's lock held.
 func (v *viewer) endDirect() {
+	v.endSound()
 	if v.direct != nil {
 		v.direct.stop()
 		v.direct = nil

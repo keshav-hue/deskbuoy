@@ -90,7 +90,8 @@ func short(w http.ResponseWriter, r *http.Request, status int) {
 }
 
 func (s *server) handle(w http.ResponseWriter, r *http.Request) {
-	if r.ContentLength < 0 || r.ContentLength > maxBody {
+	upload := r.Method == http.MethodPost && r.URL.Path == "/upload"
+	if !upload && (r.ContentLength < 0 || r.ContentLength > maxBody) {
 		short(w, r, http.StatusRequestEntityTooLarge)
 		return
 	}
@@ -105,6 +106,14 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request) {
 			token = c.Value
 		}
 		s.mu.Unlock()
+	}
+	if upload {
+		s.upload(w, r, token)
+		return
+	}
+	if key, ok := strings.CutPrefix(r.URL.Path, "/download/"); ok && r.Method == http.MethodGet {
+		s.download(w, r, key)
+		return
 	}
 	switch r.Method + " " + r.URL.Path {
 	case "GET /":

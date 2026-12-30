@@ -8,7 +8,7 @@ import path from 'node:path'
 
 const folder = path.resolve(process.argv[2]), pictures = process.argv[3], bin = path.join(folder, 'Deskbuoy.exe')
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'deskbuoy-')), port = 8790, base = `http://127.0.0.1:${port}`
-const env = { ...process.env, DESKBUOY_HOME: home, PORT: port, DESKBUOY_SHOW_WINDOW: 1, DESKBUOY_FAKE_LINK: '{"kind":"on","url":"https://my-desk.example.ts.net"}' }
+const env = { ...process.env, DESKBUOY_HOME: home, PORT: port, DESKBUOY_SHOW_WINDOW: 1, DESKBUOY_FAKE_FILES: home + '\\inbox', DESKBUOY_FAKE_LINK: '{"kind":"on","url":"https://my-desk.example.ts.net"}' }
 const sleep = ms => new Promise(r => setTimeout(r, ms)), password = 'correct horse battery'
 let failed = 0
 const ok = (name, good, note = '') => { if (!good) failed++; console.log(good ? 'PASS' : 'FAIL', name, note) }
@@ -88,13 +88,18 @@ const probe = `(async () => {
     while (performance.now() - start < 3000) { point(0.3 + Math.random() / 3, 0.5); await sleep(15) }
     out.rate = Math.round((count() - first) / 3)
   }
+  if (!video.hidden) {
+    const button = document.getElementById('sound'), audio = document.getElementById('audio')
+    out.sound = { button: !button.hidden }
+    if (!button.hidden) { button.click(); await sleep(2500); out.sound.playing = !audio.paused && audio.currentTime > 0; out.sound.seconds = Math.round(audio.currentTime * 10) / 10 }
+  }
   out.status = document.getElementById('status').textContent
   return JSON.stringify(out)
 })()`
 async function browse(code, direct) {
   fs.writeFileSync(home + '/settings.json', JSON.stringify({ linkOn: true, setupDone: true, direct }))
   const debug = 9300 + (direct ? 1 : 0), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chrome-'))
-  const c = spawn(chrome, ['--headless=new', '--no-first-run', '--disable-background-networking', `--user-data-dir=${dir}`, `--remote-debugging-port=${debug}`, '--window-size=1200,900', base], { stdio: 'ignore' })
+  const c = spawn(chrome, ['--headless=new', '--autoplay-policy=no-user-gesture-required', '--no-first-run', '--disable-background-networking', `--user-data-dir=${dir}`, `--remote-debugging-port=${debug}`, '--window-size=1200,900', base], { stdio: 'ignore' })
   try {
     let target
     await until(async () => { try { target = (await (await fetch(`http://127.0.0.1:${debug}/json`)).json()).find(t => t.type === 'page' && t.url.startsWith('http')); return target } catch { return false } }, 20000)
@@ -140,6 +145,26 @@ ok('changes on the screen arrive', updates.length > before, updates.length - bef
 ws.send('text:w:r'); await sleep(2500) // Windows+R opens the Run box
 ws.send('text:-:cmd /c echo Grüße 😀 1:@ "%TIME%" > "' + home + '\\typed.txt"'); await sleep(1500); ws.send('key:return:-')
 ok('shortcuts, typing and Return work', await until(() => fs.existsSync(home + '/typed.txt') && fs.statSync(home + '/typed.txt').size > 10))
+const shell = command => spawnSync('powershell', ['-NoProfile', '-Command', '[Console]::OutputEncoding=[Text.Encoding]::UTF8; ' + command], { encoding: 'utf8' }).stdout.trim()
+ok('page is told about the screens', messages.some(m => /^screens:\d+:0$/.test(m)), messages.find(m => m.startsWith('screens')))
+ws.send('clipset:Grüße 😀\nzweite Zeile')
+ok('text reaches the Windows clipboard', await until(() => messages.includes('clipset')) && /^Grüße 😀\r\nzweite Zeile$/.test(shell('Get-Clipboard -Raw')), JSON.stringify(shell('Get-Clipboard -Raw')))
+shell("Set-Clipboard -Value ('from the PC ' + [char]0xE4)")
+ws.send('clipget'); ok('text comes back from the Windows clipboard', await until(() => messages.includes('clip:from the PC ä')), messages.filter(m => m.startsWith('clip')).join())
+const inbox = home + '\\inbox', send = (name, body) => fetch(base + '/upload?name=' + encodeURIComponent(name), { method: 'POST', headers: { 'X-Deskbuoy': '1', Cookie: cookie }, body })
+const content = Buffer.from(Array.from({ length: 3000000 }, (_, i) => i * 7 % 251))
+ok('files are refused while switched off', (await send('a.bin', content).catch(() => ({ status: 403 }))).status === 403)
+fs.writeFileSync(home + '/settings.json', '{"linkOn":true,"setupDone":true,"files":true}')
+const sent = await send('Bild ä.bin', content)
+ok('file arrives and is marked as a download', sent.status === 200 && fs.readFileSync(inbox + '/Bild ä.bin').equals(content) && fs.readFileSync(inbox + '/Bild ä.bin:Zone.Identifier', 'utf8').includes('ZoneId=3'), sent.status)
+ok('nothing is replaced', await (await send('Bild ä.bin', Buffer.from('x'))).text() === 'Bild ä 2.bin')
+ws.send('filepick'); await sleep(4000)
+if (pictures) fs.writeFileSync(path.resolve(pictures) + '/picker.txt', messages.filter(m => m.startsWith('file')).join('\n'))
+ws.send('text:-:' + inbox + '\\Bild ä.bin'); await sleep(1500); ws.send('key:return:-')
+await until(() => messages.some(m => m.startsWith('file:')))
+const offer = (messages.find(m => m.startsWith('file:')) || '').split(':')
+const got = offer[1] === 'ready' ? Buffer.from(await (await fetch(base + '/download/' + offer[2])).arrayBuffer()) : Buffer.alloc(0)
+ok('file chosen in the window is sent', got.equals(content), offer.slice(0, 2).join(':') + ' ' + got.length)
 if (process.env.CI) {
   // Locks the machine, so never on a PC someone uses.
   ws.send('lock')

@@ -61,7 +61,7 @@ func main() {
 
 	var sample *win.Picture
 	test("Screen, simple way", func() (string, error) {
-		c, err := win.NewGDICapture()
+		c, err := win.NewGDICapture(win.Screens()[0])
 		if err != nil {
 			return "", err
 		}
@@ -158,7 +158,7 @@ func blank(p *win.Picture) string {
 
 func fast(sample **win.Picture) func() (string, error) {
 	return func() (string, error) {
-		d, err := win.NewDuplication()
+		d, err := win.NewDuplication(win.Screens()[0])
 		if err != nil {
 			return "", err
 		}

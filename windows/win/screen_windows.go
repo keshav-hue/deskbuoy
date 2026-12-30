@@ -63,6 +63,7 @@ func ScreenCount() int { return metric(80) }
 
 // GDICapture takes pictures the old way. It works almost everywhere but costs more.
 type GDICapture struct {
+	x, y                           int
 	screen, memory, bitmap, before uintptr
 	picture                        Picture
 }
@@ -77,12 +78,12 @@ type bitmapHeader struct {
 	_                      uint32
 }
 
-func NewGDICapture() (*GDICapture, error) {
-	width, height := MainScreen()
+func NewGDICapture(screen Screen) (*GDICapture, error) {
+	width, height := screen.Width, screen.Height
 	if width <= 0 || height <= 0 {
 		return nil, errNoScreenSeen
 	}
-	c := &GDICapture{}
+	c := &GDICapture{x: screen.X, y: screen.Y}
 	c.screen, _, _ = getDC.Call(0)
 	c.memory, _, _ = createDC.Call(c.screen)
 	// A negative height puts the top line first.
@@ -100,7 +101,7 @@ func NewGDICapture() (*GDICapture, error) {
 
 // Next takes a picture. It is valid until the following call.
 func (c *GDICapture) Next() (*Picture, error) {
-	ok, _, _ := bitBlt.Call(c.memory, 0, 0, uintptr(c.picture.Width), uintptr(c.picture.Height), c.screen, 0, 0, copyPixels|layeredAsWell)
+	ok, _, _ := bitBlt.Call(c.memory, 0, 0, uintptr(c.picture.Width), uintptr(c.picture.Height), c.screen, uintptr(c.x), uintptr(c.y), copyPixels|layeredAsWell)
 	if ok == 0 {
 		return nil, errAccess
 	}

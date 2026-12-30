@@ -38,13 +38,17 @@ func main() {
 	if !hasLogin() {
 		fail("No login yet. Run this first: Deskbuoy setup")
 	}
+	screens := &displays{list: fakeScreens}
 	s := newServer(&feed{
-		newSource:  func() source { return &fakeSource{} },
+		newSource:  func() source { return &fakeSource{displays: screens} },
 		newEncoder: func(_, _, _ int) (encoder, error) { return fakeEncoder{}, nil },
 		newDirect: func(onEvent func(byte, []byte)) *directVideo {
 			return startDirect(os.Getenv("DESKBUOY_LINK"), func(*exec.Cmd) {}, onEvent)
 		},
-	}, newInput(fakeHands{}))
+		newSound: func() (soundSource, error) { return &fakeSound{}, nil },
+	}, newInput(fakeHands{screens}))
+	s.displays, s.clipboard, s.picker = screens, &fakeClipboard{}, fakePicker{}
+	s.locked = func() bool { return os.Getenv("DESKBUOY_FAKE_LOCKED") == "1" }
 	l, err := s.listen(port())
 	if err == nil {
 		err = s.serve(l)

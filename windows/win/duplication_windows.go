@@ -57,8 +57,8 @@ type outputDesc struct {
 	Monitor                  uintptr
 }
 
-// NewDuplication opens the main screen.
-func NewDuplication() (*Duplication, error) {
+// NewDuplication opens this screen.
+func NewDuplication(screen Screen) (*Duplication, error) {
 	if err := createDevice.Find(); err != nil {
 		return nil, err
 	}
@@ -82,8 +82,7 @@ func NewDuplication() (*Duplication, error) {
 			}
 			var desc outputDesc
 			output.call(7, uintptr(unsafe.Pointer(&desc)))
-			// The main screen is the one that starts at 0, 0.
-			if desc.Attached == 0 || desc.Left != 0 || desc.Top != 0 {
+			if desc.Attached == 0 || windows.UTF16ToString(desc.Name[:]) != screen.Name {
 				output.release()
 				continue
 			}

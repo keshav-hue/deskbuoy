@@ -6,6 +6,13 @@ import (
 	"sync"
 )
 
+// Screen is one screen. X and Y say where it is, seen from the main one.
+type Screen struct {
+	Name                string
+	X, Y, Width, Height int
+	Main                bool
+}
+
 // Fit returns the size of a picture whose longer side is at most `longest`. Pictures never get larger.
 func Fit(width, height, longest int) (int, int) {
 	if side := max(width, height); side > longest {

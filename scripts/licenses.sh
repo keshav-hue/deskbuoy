@@ -12,7 +12,7 @@ root=${0:A:h:h}
   { (cd "$root/link" && go list -deps -f $format . && GOOS=windows GOARCH=amd64 go list -deps -f $format .)
     (cd "$root/windows" && GOOS=windows GOARCH=amd64 go list -deps -f $format .) } | sort -u | grep . |
   while read -r name version folder; do
-    for file in "$folder"/(LICENSE|LICENCE|COPYING|NOTICE|PATENTS)*(N.) "$folder"/webviewloader/sdk/LICENSE*(N.); do
+    for file in "$folder"/(LICENSE|LICENCE|COPYING|NOTICE|PATENTS)*(N.) "$folder"/LICENSES/*(N.) "$folder"/webviewloader/sdk/LICENSE*(N.); do
       printf '\n\n======== %s %s (%s)\n\n' "$name" "$version" "${file#$folder/}"; cat "$file"
     done
   done

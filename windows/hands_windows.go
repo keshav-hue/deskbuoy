@@ -8,12 +8,13 @@ import (
 
 // realHands moves the mouse and presses keys on this PC.
 type realHands struct {
-	x, y   int // where the last click was
-	at     time.Time
-	clicks int
+	displays *displays
+	x, y     int // where the last click was
+	at       time.Time
+	clicks   int
 }
 
-func (h *realHands) size() (int, int) { return win.MainScreen() }
+func (h *realHands) screen() win.Screen { s, _, _ := h.displays.current(); return s }
 
 func (h *realHands) move(x, y int, _ mods) { win.MovePointer(x, y) }
 func (h *realHands) drag(x, y int)         { win.MovePointer(x, y) }

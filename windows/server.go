@@ -6,8 +6,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -16,23 +18,32 @@ const maxClients = 64
 // server listens on this PC only (127.0.0.1). Tailscale Funnel is what makes it reachable from outside.
 // Everything below mu is used only while holding it. Nothing that waits happens under it.
 type server struct {
-	feed  *feed
-	input *input
+	feed      *feed
+	input     *input
+	displays  *displays
+	clipboard clipboard
+	picker    picker
+	locked    func() bool
+	uploads   atomic.Int32
 	// onViewing is called with true when a device starts viewing and false when it stops.
 	onViewing func(bool)
 
 	hashing sync.Mutex // one login at a time, because hashing is slow on purpose
 
-	mu       sync.Mutex
-	sessions sessions
-	throttle throttle
-	sockets  map[*socket]bool
-	viewer   *socket
-	nextID   int
+	mu          sync.Mutex
+	sessions    sessions
+	throttle    throttle
+	sockets     map[*socket]bool
+	viewer      *socket
+	nextID      int
+	offers      map[string]*offer
+	transfers   map[*transfer]bool
+	toldScreens string
+	toldFiles   string
 }
 
 func newServer(f *feed, in *input) *server {
-	return &server{feed: f, input: in, sessions: sessions{}, throttle: throttle{entries: map[string]*attempts{}},
+	return &server{feed: f, input: in, offers: map[string]*offer{}, transfers: map[*transfer]bool{}, sessions: sessions{}, throttle: throttle{entries: map[string]*attempts{}},
 		sockets: map[*socket]bool{}, onViewing: func(bool) {}}
 }
 
@@ -83,6 +94,8 @@ func (s *server) serve(l net.Listener) error {
 			s.mu.Lock()
 			s.sessions.removeExpired()
 			s.dropLoggedOut()
+			s.tellScreens()
+			s.tellFiles()
 			if s.viewer != nil && !loadSettings().Direct {
 				s.feed.stopDirect(s.viewer.id)
 				s.viewer.note("direct:off")
@@ -140,6 +153,7 @@ func (s *server) dropLoggedOut() {
 	for c := range s.sockets {
 		s.stillIn(c)
 	}
+	s.stopTransfers()
 }
 
 // stillIn ends a live connection whose login has expired. 4001 tells the page to show the login again.
@@ -161,6 +175,7 @@ func (s *server) stopViewing(c *socket) {
 	if s.viewer == c {
 		s.viewer = nil
 		s.input.releaseAll()
+		go s.picker.close()
 		logf("Viewing stopped")
 		s.onViewing(false)
 	}
@@ -182,13 +197,43 @@ func (s *server) view(c *socket, width int) {
 			old.end(4002)
 		}
 		s.viewer = c
+		s.displays.reset()
 		logf("Viewing started")
 		s.onViewing(true)
 	}
 	c.note("control:on")
+	s.toldScreens, s.toldFiles = "", ""
+	s.tellScreens()
+	s.tellFiles()
 	s.feed.view(c.id, width,
 		func(data []byte) { s.forward(c, 2, data) },
 		func(problem string) { s.forward(c, 1, []byte("problem:"+problem)) })
+}
+
+// tellScreens tells the page how many screens there are and which one is shown, and again when that changes.
+func (s *server) tellScreens() {
+	if s.viewer == nil {
+		return
+	}
+	_, index, count := s.displays.current()
+	if note := fmt.Sprintf("screens:%d:%d", count, index); note != s.toldScreens {
+		s.toldScreens = note
+		s.viewer.note(note)
+	}
+}
+
+func (s *server) tellFiles() {
+	if s.viewer == nil {
+		return
+	}
+	note := "files:off"
+	if loadSettings().Files {
+		note = "files:on"
+	}
+	if note != s.toldFiles {
+		s.toldFiles = note
+		s.viewer.note(note)
+	}
 }
 
 // forward sends something from the screen, unless the login ended meanwhile.
@@ -249,6 +294,25 @@ func (s *server) message(c *socket, text string) {
 	case text == "rtcstop":
 		s.feed.stopDirect(c.id)
 		used = false
+	case text == "sound:on" || text == "sound:off":
+		s.feed.sound(c.id, text == "sound:on")
+	case strings.HasPrefix(text, "screen:"):
+		index, err := strconv.Atoi(text[7:])
+		if err == nil && s.viewer == c && s.displays.choose(index) {
+			s.input.releaseAll()
+			s.feed.screenChanged(c.id)
+			s.tellScreens()
+		}
+	case text == "filepick":
+		s.pick(c)
+	case text == "clipget":
+		if s.viewer == c {
+			go func() { s.forward(c, 1, []byte(readClipboard(s.clipboard, s.locked))) }()
+		}
+	case strings.HasPrefix(text, "clipset:"):
+		if s.viewer == c && len(text) > 8 {
+			go func() { s.forward(c, 1, []byte(writeClipboard(s.clipboard, text[8:]))) }()
+		}
 	case text == "ready":
 		s.feed.ready(c.id)
 		used = false

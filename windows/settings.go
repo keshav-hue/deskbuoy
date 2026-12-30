@@ -14,6 +14,7 @@ type settings struct {
 	SetupDone bool   `json:"setupDone"`
 	SignedIn  bool   `json:"signedIn"`
 	Awake     bool   `json:"awake"`  // keep the PC from falling asleep while the link is on
+	Files     bool   `json:"files"`  // let the viewer send and get files
 	Direct    bool   `json:"direct"` // send video straight to the browser when the networks allow it
 }
 
