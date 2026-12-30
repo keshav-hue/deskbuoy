@@ -12,12 +12,16 @@ body:
     attributes: {label: Browser and version}
     validations: {required: true}
   - type: dropdown
+    id: computer
+    attributes: {label: "Which computer did you control?", options: ["Mac", "Windows PC"]}
+    validations: {required: true}
+  - type: dropdown
     id: result
-    attributes: {label: Does it work?, options: ["Yes", "Partly", "No"]}
+    attributes: {label: "Does it work?", options: ["Yes", "Partly", "No"]}
     validations: {required: true}
   - type: input
     id: line
-    attributes: {label: What does the top line show?, placeholder: "Direct · 40 ms, or Relay · 350 ms"}
+    attributes: {label: "What does the top line show?", placeholder: "Direct · 40 ms, or Relay · 350 ms"}
   - type: textarea
     id: notes
     attributes: {label: Anything else, description: "Please remove your address, codes and anything private from pictures and logs."}

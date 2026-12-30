@@ -5,11 +5,11 @@ body:
     attributes: {value: "**Security problem?** Please use Report a vulnerability on the Security tab instead."}
   - type: textarea
     id: what
-    attributes: {label: What happened, or what would help you?}
+    attributes: {label: "What happened, or what would help you?"}
     validations: {required: true}
   - type: input
     id: version
-    attributes: {label: Deskbuoy and macOS version}
+    attributes: {label: Deskbuoy version, and macOS or Windows version}
   - type: textarea
     id: log
-    attributes: {label: Last lines of the log, description: "~/Library/Logs/Deskbuoy.log. Remove your address and anything private."}
+    attributes: {label: Last lines of the log, description: "Mac: ~/Library/Logs/Deskbuoy.log. Windows: %LOCALAPPDATA%\\Deskbuoy\\log.txt. Remove your address and anything private."}
