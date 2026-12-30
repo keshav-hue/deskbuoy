@@ -17,6 +17,8 @@ final class Server {
     private let hashing = DispatchQueue(label: "deskbuoy.hashing")
     let feed: ScreenFeed
     private let input: InputControl
+    private let clipboard: Clipboard
+    private var toldScreens = ""
     /// Called with true when a device starts viewing and false when it stops.
     var onViewing: ((Bool) -> Void)?
     private var viewer: Int? {
@@ -32,12 +34,13 @@ final class Server {
 
     var queues: [DispatchQueue] { [queue, feed.queue] }
 
-    init(port: UInt16, home: Data, login: Data, feed: ScreenFeed, input: InputControl) throws {
+    init(port: UInt16, home: Data, login: Data, feed: ScreenFeed, input: InputControl, clipboard: Clipboard) throws {
         self.port = port
         self.home = home
         self.login = login
         self.feed = feed
         self.input = input
+        self.clipboard = clipboard
         let params = NWParameters.tcp
         params.allowLocalEndpointReuse = true
         params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!)
@@ -63,6 +66,7 @@ final class Server {
             guard let self else { return }
             self.sessions.removeExpired()
             self.tellControl()
+            self.tellScreens()
             if let viewer = self.viewer, !Settings.load().direct { self.feed.stopDirect(id: viewer) }
             for client in Array(self.clients.values) { client.checkTimeout() }
         }
@@ -98,6 +102,46 @@ final class Server {
         toldControl = input.available
         client.sendNote(input.available ? "control:on" : "control:off")
         if !input.available { log("Control is blocked: System & App Protection Override permission is missing") }
+    }
+
+    /// Tells the page how many screens there are and which one is shown, and again when that changes.
+    private func tellScreens() {
+        guard let viewer, let client = clients[viewer] else { return }
+        let all = Displays.list(), current = Displays.current
+        let note = "screens:\(all.count):\(all.firstIndex { $0.id == current.id } ?? 0)"
+        guard note != toldScreens else { return }
+        toldScreens = note
+        client.sendNote(note)
+    }
+
+    func showScreen(_ index: Int, from id: Int) {
+        guard viewer == id, Displays.choose(index) else { return }
+        input.releaseAll()
+        feed.screenChanged(id: id)
+        tellScreens()
+    }
+
+    func readClipboard(from id: Int) {
+        guard viewer == id else { return }
+        clipboard.read { [queue, weak self] answer in
+            queue.async {
+                // The viewer may have left while macOS was asking.
+                guard let self, self.viewer == id, let client = self.clients[id] else { return }
+                switch answer {
+                case .text(let text): client.sendNote("clip:" + text)
+                case .empty: client.sendNote("clipnone")
+                case .tooLong: client.sendNote("cliplong")
+                case .locked: client.sendNote("cliplocked")
+                }
+            }
+        }
+    }
+
+    func writeClipboard(_ text: String, from id: Int) {
+        guard viewer == id, !text.isEmpty else { return }
+        clipboard.write(text) { [queue, weak self] ok in
+            queue.async { self?.clients[id]?.sendNote(ok ? "clipset" : "clipfailed") }
+        }
     }
 
     func lock(from id: Int) {
@@ -139,10 +183,13 @@ final class Server {
             if let old = viewer { clients[old]?.replaced() }
             input.releaseAll()
             viewer = id
+            _ = Displays.choose(nil)
             log("Viewing started")
         }
         toldControl = nil
+        toldScreens = ""
         tellControl()
+        tellScreens()
         feed.view(
             id: id, width: width,
             update: { [queue, weak client] data in queue.async { client?.sendUpdate(data) } },

@@ -49,7 +49,10 @@ const req = (port, method, url, headers = {}, body = '') => raw(port,
 const login = (port, pw, code, extra = {}) => req(port, 'POST', '/login', { 'X-Deskbuoy': 1, Origin: 'https://' + host, ...extra }, `password=${encodeURIComponent(pw)}&code=${encodeURIComponent(code)}`)
 const cookieOf = r => (r.text.match(/Set-Cookie: ([^;]+)/) || [])[1]
 const wsHead = { Upgrade: 'websocket', Connection: 'Upgrade', 'Sec-WebSocket-Version': 13, 'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==' }
-const msg = t => { const b = Buffer.from(t); return Buffer.concat([Buffer.from([0x81, 0x80 | b.length, 0, 0, 0, 0]), b]) }
+const msg = t => {
+  const b = Buffer.from(t), head = b.length < 126 ? [0x81, 0x80 | b.length] : [0x81, 0xfe, b.length >> 8, b.length & 255]
+  return Buffer.concat([Buffer.from([...head, 0, 0, 0, 0]), b])
+}
 function ws(port, cookie, origin = 'https://' + host) {
   const s = net.connect(port, '127.0.0.1'); s.buf = Buffer.alloc(0); s.gone = false
   s.on('data', d => { s.buf = Buffer.concat([s.buf, d]) }); s.on('error', () => {}); s.on('close', () => { s.gone = true })
@@ -223,6 +226,8 @@ process.stdin.on('end', () => process.exit())
 async function direct() {
   const home = newHome(), { codes } = setup(home), port = 8799, helper = home + '/helper.cjs'
   fs.writeFileSync(helper, helperCode, { mode: 0o700 })
+  // macOS can take seconds to check a new program the first time it runs. Get that over with.
+  spawnSync(helper, { input: '', env: { ...process.env, DESKBUOY_HOME: home } }); fs.rmSync(home + '/helper.log', { force: true })
   const server = await start(port, home, { DESKBUOY_LINK: helper }), cookie = cookieOf(await login(port, password, codes[0]))
   const lines = () => { try { return fs.readFileSync(home + '/helper.log', 'utf8').split('\n').filter(Boolean) } catch { return [] } }
   const running = () => [...new Set(lines().map(l => +l.split(' ')[1]))].filter(p => { try { process.kill(p, 0); return true } catch { return false } })
@@ -266,6 +271,44 @@ async function direct() {
   server.kill('SIGKILL'); ok('helper never outlives the server', await until(() => running().length === 0))
 }
 
+async function clipboardAndScreens() {
+  // Both logins first: creating one pauses every check that is running.
+  const home = newHome(), { codes } = setup(home), home2 = newHome(), second = setup(home2), port = 8800
+  const server = await start(port, home), cookie = cookieOf(await login(port, password, codes[0]))
+  const text = s => s.buf.toString('utf8'), count = (s, t) => text(s).split(t).length - 1
+  const until = async (test, ms = 3000) => { for (let i = 0; i < ms / 50; i++) { if (test()) return true; await sleep(50) } return false }
+  const events = () => server.log.split('\n').filter(l => l.includes('EVENT')).map(l => l.replace(/^.*EVENT /, ''))
+  const early = ws(port, cookie); await sleep(300); early.write(msg('clipset:nope')); early.write(msg('clipget')); early.write(msg('screen:1')); await sleep(400)
+  ok('clipboard and screens need an active viewer', count(early, 'clip') === 0 && count(early, 'screens:') === 0)
+  const a = ws(port, cookie); await sleep(250); a.write(msg('view:fast')); await sleep(300)
+  a.write(msg('clipget')); ok('empty clipboard is reported', await until(() => count(a, 'clipnone') === 1))
+  const long = 'Grüße: 100 % 😀\nzweite Zeile ' + 'x'.repeat(3000)
+  a.write(msg('clipset:' + long)); await until(() => count(a, 'clipset') === 1); a.write(msg('clipget'))
+  ok('clipboard text survives the round trip', await until(() => count(a, 'clip:' + long) === 1))
+  ok('clipboard text is never logged', !server.log.includes('zweite'))
+  early.write(msg('clipget')); await sleep(300); ok('only the viewing device gets the clipboard', count(early, 'clip:') === 0)
+
+  ok('page is told about both screens', count(a, 'screens:2:0') === 1)
+  const ready = setInterval(() => a.write(msg('ready')), 60)
+  const click = async () => { const n = events().length; a.write(msg('click:10000:10000:left:1:-')); await sleep(300); return events()[n] }
+  ok('clicks go to the first screen', (await click()).startsWith('5 at 1679,1049 '))
+  a.write(msg('screen:1'))
+  ok('second screen is shown in its own shape', await until(() => updates(a).some(u => u.width === 512 && u.height === 1024)) && count(a, 'screens:2:1') === 1)
+  ok('clicks follow the screen', (await click()).startsWith('5 at 2679,1799 '))
+  for (const bad of ['screen:2', 'screen:-1', 'screen:x', 'screen:99999999999999999999', 'screen:']) a.write(msg(bad))
+  await sleep(300); ok('unknown screens ignored', (await click()).startsWith('5 at 2679,1799 ') && server.exitCode === null)
+  clearInterval(ready)
+  const b = ws(port, cookie); await sleep(250); b.write(msg('view:fast'))
+  ok('a new viewer starts on the main screen', await until(() => count(b, 'screens:2:0') === 1))
+  await req(port, 'POST', '/logout', { 'X-Deskbuoy': 1, Cookie: cookie }); b.write(msg('clipget')); await sleep(300)
+  ok('no clipboard after logout', count(b, 'clip:') === 0)
+
+  await start(8801, home2, { DESKBUOY_FAKE_LOCKED: 1 })
+  const c = ws(8801, cookieOf(await login(8801, password, second.codes[0]))); await sleep(250); c.write(msg('view:fast')); await sleep(200)
+  c.write(msg('clipset:secret text')); await sleep(200); c.write(msg('clipget'))
+  ok('a locked Mac does not give its clipboard', await until(() => count(c, 'cliplocked') === 1) && count(c, 'clip:') === 0)
+}
+
 async function timing() {
   const home = newHome(), { codes } = setup(home), port = 8792
   const server = await start(port, home, { DESKBUOY_IDLE_SECONDS: 8 })
@@ -282,7 +325,7 @@ async function timing() {
   ok('recovers after the limit', (await req(port, 'GET', '/')).status === 200 && server.exitCode === null)
 }
 
-try { await Promise.all([basics(), viewing(), control(), direct(), timing()]) } catch (e) { failed++; console.log('FAIL', e) }
+try { await Promise.all([basics(), viewing(), control(), direct(), clipboardAndScreens(), timing()]) } catch (e) { failed++; console.log('FAIL', e) }
 servers.forEach(s => s.kill())
 console.log(failed ? `${failed} FAILED` : 'All checks passed')
 process.exit(failed ? 1 : 0)

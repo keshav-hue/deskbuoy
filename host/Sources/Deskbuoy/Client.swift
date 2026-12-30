@@ -273,6 +273,15 @@ final class Client {
             server.direct(String(text.dropFirst(4)), from: self, id: id)
         } else if text == "rtcstop" {
             server.feed.stopDirect(id: id)
+        } else if text.hasPrefix("screen:"), let index = Int(text.dropFirst(7)) {
+            server.sessions.touch(token)
+            server.showScreen(index, from: id)
+        } else if text == "clipget" {
+            server.sessions.touch(token)
+            server.readClipboard(from: id)
+        } else if text.hasPrefix("clipset:") {
+            server.sessions.touch(token)
+            server.writeClipboard(String(text.dropFirst(8)), from: id)
         } else if text == "lock" {
             server.sessions.touch(token)
             server.lock(from: id)
@@ -288,7 +297,7 @@ final class Client {
     }
 
     func sendNote(_ text: String) {
-        guard !closed, !loggedOut else { return }
+        guard !closed, !loggedOut, server.sessions.isValid(token) else { return }
         send(opcode: 0x1, Data(text.utf8))
     }
 

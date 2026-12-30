@@ -13,6 +13,7 @@ other remote desktop apps no longer support.
 - **Live video**, sent straight between your Mac and your device when the networks allow it
 - **Works away from home**, over mobile data, without changing your router
 - **See, tap, scroll, drag and type**, and lock or unlock the Mac
+- **Copy and paste text** both ways, and switch between several screens
 - **Password plus one-time codes** you print or write down, so no authenticator app is needed
 - **Tailscale is built in.** You sign in once in your browser
 - **Starts at login and recovers from crashes**
@@ -28,11 +29,12 @@ other remote desktop apps no longer support.
 | On the viewing device | Any browser | Browser on a computer, app on a phone | App, web version in preview | Browser | Another Mac |
 | Away from home | Yes, nothing to set up there | Yes | Yes | The device needs Tailscale or a VPN | See Apple's page |
 | License | MIT, open source | See its page | AGPL-3.0, open source | AGPL-3.0, open source | Part of macOS |
-| Copy and paste, files | Not yet | See its page | Yes | Yes | See Apple's page |
+| Copy and paste | Text | See its page | Yes | Yes | See Apple's page |
+| Files | Not yet | See its page | Yes | Yes | See Apple's page |
 | Can also control | Only Macs | Mac, Windows, Linux | Mac, Windows, Linux and more | Mac, Windows, Linux | Only Macs |
 
-Taken from each project's own pages in December 2026. **Choose another one** if you need file transfer, sound, several
-screens or Windows. Clipboard, several screens, sound and files are planned here. Corrections are welcome.
+Taken from each project's own pages in December 2026. **Choose another one** if you need file transfer, sound or
+Windows. Sound and files are planned here. Corrections are welcome.
 
 ## What you need
 
@@ -83,6 +85,8 @@ With a mouse and keyboard, click and type as usual. With touch:
 | One finger | Scroll |
 | Two fingers | Zoom and move the view |
 | **Keys** | Keyboard, ⌘ ⇧ ⌥ ⌃, esc, tab, arrows and **Lock Mac** |
+| **Keys**, then **Clipboard** | **Get from Mac** fetches the text on the Mac's clipboard. **Paste on Mac** pastes your text there |
+| **Screen 1** | Shows the next screen. Only there when the Mac has several |
 | **Sharper** | More detail, more data |
 
 The top line shows how you are connected and the network delay. **Direct** is live video. **Relay** means the networks
@@ -115,6 +119,7 @@ Deskbuoy puts a login page for your Mac on the public internet. Please understan
 - New codes and a new password need Touch ID or your Mac password.
 - The connection is encrypted between the phone and your Mac. Tailscale passes it on without being able to read it.
 - The public address contains the device name you choose, and appears in public certificate lists.
+- Clipboard text is sent only when you press a button on the page, never by itself, and not while the Mac is locked.
 - For direct video, your Mac and your device ask an address server (Cloudflare STUN) for their internet address and tell
   it to each other. The server never gets the picture, which is encrypted between your two devices. You can switch
   direct video off in the Deskbuoy window.
@@ -159,6 +164,9 @@ live video, control:       Browser ◄══ WebRTC, straight between the two �
 
 **macOS asks about devices on the local network. Why?** For direct video when both devices are on the same network.
 If you decline, everything else still works.
+
+**macOS asks whether Deskbuoy may paste. Why?** Newer versions of macOS ask before an app reads the clipboard. You can press
+Allow from your phone.
 
 ## Updating and removing
 

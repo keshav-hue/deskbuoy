@@ -11,13 +11,19 @@
   #page { position: fixed; top: 0; right: 0; bottom: 0; left: 0; display: flex; flex-direction: column; }
   .bar { display: flex; align-items: center; padding: 4px 6px; }
   #keys { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-  #status { flex: 1; min-width: 0; }
+  #bar { flex-wrap: wrap; }
+  /* Moves to a line of its own on narrow phones. */
+  #status { flex: 1 1 190px; min-width: 0; padding: 4px 2px; }
   #status.bad { color: #ffb4a8; }
   button { flex: none; font: inherit; padding: 8px 10px; margin-left: 6px; color: #eee; background: #3a3a3a; border: 1px solid #5a5a5a; border-radius: 6px; }
   button.on { background: #2f6fa8; border-color: #6aa5d8; }
   [hidden] { display: none !important; }
   #stage { position: relative; flex: 1; overflow: hidden; background: #000; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   canvas, video { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+  #clip { padding: 8px; background: #262626; }
+  #clip textarea { box-sizing: border-box; width: 100%; height: 84px; padding: 8px; font: 16px/1.3 -apple-system, sans-serif; color: #eee; background: #111; border: 1px solid #5a5a5a; border-radius: 6px; }
+  #clip .bar { flex-wrap: wrap; padding: 4px 0 0; }
+  #clip button { margin: 4px 6px 0 0; }
   #mark { position: absolute; width: 36px; height: 36px; margin: -20px 0 0 -20px; border: 2px solid #ff9c40; border-radius: 50%; opacity: 0; pointer-events: none; }
   #typing { position: fixed; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; font-size: 16px; }
 </style>
@@ -25,10 +31,11 @@
 <body>
 <input id="typing" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
 <div id="page">
-  <div class="bar">
+  <div id="bar" class="bar">
     <span id="status">Starting…</span>
     <button id="again" type="button" hidden>View here</button>
     <button id="keyboard" type="button">Keys</button>
+    <button id="next" type="button" hidden>Screen 1</button>
     <button id="mode" type="button">Sharper</button>
     <button id="logout" type="button">Log out</button>
   </div>
@@ -45,7 +52,17 @@
     <button type="button" data-key="down">↓</button>
     <button type="button" data-key="delete">⌫</button>
     <button type="button" data-key="return">return</button>
+    <button type="button" id="clipboard">Clipboard</button>
     <button type="button" id="lock">Lock Mac</button>
+  </div>
+  <div id="clip" hidden>
+    <textarea id="cliptext" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Clipboard text" placeholder="Paste or type here, or get the text from the Mac"></textarea>
+    <div class="bar">
+      <button type="button" id="clipget">Get from Mac</button>
+      <button type="button" id="clipcopy">Copy here</button>
+      <button type="button" id="clippaste">Paste on Mac</button>
+      <button type="button" id="clipclose">Close</button>
+    </div>
   </div>
   <div id="stage"><canvas id="screen" width="1024" height="640"></canvas><video id="video" muted autoplay playsinline hidden></video><div id="mark"></div></div>
 </div>
@@ -55,6 +72,7 @@
   'use strict';
   var ws = null, retryTimer = null, retryDelay = 500, stopped = false;
   var mode = 'fast', updates = [], drawing = false, pingMs = 0, received = 0, problem = '', viewOnly = false, noticeUntil = 0;
+  var screen = 0;
   var canvas = byId('screen'), ctx = canvas.getContext('2d');
   var PROBLEMS = {
     permission: 'The Mac has not allowed screen recording yet.',
@@ -92,6 +110,7 @@
       status('Connected. Waiting for the screen…');
       send('view:' + mode);
       send('hello');
+      if (screen > 0) { send('screen:' + screen); }
       send('ping:' + Date.now());
     };
     socket.onmessage = function (event) {
@@ -115,6 +134,10 @@
         endDirect();
       } else if (event.data.indexOf('rtc:') === 0) {
         gotSignal(JSON.parse(event.data.slice(4)));
+      } else if (event.data.indexOf('screens:') === 0) {
+        gotScreens(event.data.split(':'));
+      } else if (event.data.indexOf('clip') === 0) {
+        gotClipboard(event.data);
       } else if (event.data === 'locked') {
         notice('The Mac is locked.');
       } else if (event.data === 'lockfailed') {
@@ -551,6 +574,63 @@
     };
   });
   byId('lock').onclick = function () { mods = {}; showMods(); notice('Locking…'); send('lock'); };
+
+  // ---- Clipboard: only when asked, in either direction.
+  var clipText = byId('cliptext'), pasteNext = false;
+  var CLIP_NOTES = {
+    clipnone: 'There is no text on the Mac\'s clipboard.',
+    cliplong: 'The text on the Mac is too long.',
+    cliplocked: 'Unlock the Mac first.',
+    clipfailed: 'The Mac did not take the text.'
+  };
+  function gotClipboard(message) {
+    if (message.indexOf('clip:') === 0) {
+      clipText.value = message.slice(5);
+      notice('Got the text. Press Copy here to keep it.');
+    } else if (message === 'clipset') {
+      if (pasteNext) { control('text:c:v'); }
+      notice('Pasted on the Mac.');
+    } else if (CLIP_NOTES[message]) { notice(CLIP_NOTES[message], true); }
+    if (message !== 'clip') { pasteNext = false; }
+  }
+  byId('clipboard').onclick = function () {
+    byId('clip').hidden = !byId('clip').hidden;
+    typing.blur();
+    layout();
+  };
+  byId('clipclose').onclick = function () { byId('clip').hidden = true; clipText.value = ''; clipText.blur(); layout(); };
+  byId('clipget').onclick = function () { notice('Asking the Mac… If macOS asks there, choose Allow.'); send('clipget'); };
+  byId('clipcopy').onclick = function () {
+    function done(ok) { notice(ok ? 'Copied on this device.' : 'Select the text and copy it yourself.', !ok); }
+    function old() {
+      clipText.focus();
+      clipText.setSelectionRange(0, clipText.value.length);
+      try { done(document.execCommand('copy')); } catch (error) { done(false); }
+    }
+    if (!clipText.value) { notice('There is no text yet.', true); return; }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(clipText.value).then(function () { done(true); }, old);
+    } else { old(); }
+  };
+  byId('clippaste').onclick = function () {
+    var text = clipText.value;
+    if (!text) { notice('Paste or type the text here first.', true); return; }
+    // Counted in bytes, the way it is sent.
+    if (unescape(encodeURIComponent(text)).length > 30000) { notice('That text is too long to send.', true); return; }
+    pasteNext = true;
+    send('clipset:' + text);
+  };
+
+  // ---- Several screens.
+  var screens = 1;
+  function gotScreens(parts) {
+    screens = Number(parts[1]);
+    screen = Number(parts[2]);
+    byId('next').hidden = screens < 2;
+    byId('next').textContent = 'Screen ' + (screen + 1);
+    layout();
+  }
+  byId('next').onclick = function () { zoom = 1; send('screen:' + (screen + 1) % screens); };
 
   function layout() { place(); }
   window.addEventListener('resize', layout);

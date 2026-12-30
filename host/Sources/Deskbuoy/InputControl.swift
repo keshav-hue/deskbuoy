@@ -10,7 +10,7 @@ import CoreGraphics
 ///   key:name:mods                   for example key:return:-
 ///   text:mods:anything              typed text
 ///
-/// x and y go from 0 to 10000 across the main display. mods is "-" or any of
+/// x and y go from 0 to 10000 across the screen being shown. mods is "-" or any of
 /// c (command), s (shift), o (option), t (control).
 final class InputControl {
     /// Checks set this, so events are described in the log instead of reaching the Mac.
@@ -132,7 +132,7 @@ final class InputControl {
 
     private func point(_ x: Substring, _ y: Substring) -> CGPoint? {
         guard let x = Int(x), let y = Int(y), (0...10000).contains(x), (0...10000).contains(y) else { return nil }
-        let bounds = CGDisplayBounds(CGMainDisplayID())
+        let bounds = Displays.current.bounds
         return CGPoint(x: bounds.minX + (bounds.width - 1) * CGFloat(x) / 10000,
                        y: bounds.minY + (bounds.height - 1) * CGFloat(y) / 10000)
     }

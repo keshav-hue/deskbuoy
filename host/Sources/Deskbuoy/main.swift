@@ -39,6 +39,7 @@ func page(_ name: String) -> Data {
 }
 
 let fake = ProcessInfo.processInfo.environment["DESKBUOY_FAKE"] == "1"
+Displays.fake = fake
 if !fake, !CGPreflightScreenCaptureAccess() {
     log("Screen Recording permission is missing. Allow \(isApp ? "Deskbuoy" : "Terminal") in System Settings > Privacy & Security > Screen & System Audio Recording")
     if !isApp { CGRequestScreenCaptureAccess() }
@@ -58,7 +59,7 @@ let port = UInt16(ProcessInfo.processInfo.environment["PORT"] ?? "") ?? 8797
 var server: Server?
 func startServer(onViewing: ((Bool) -> Void)? = nil) {
     do {
-        let new = try Server(port: port, home: page("index"), login: page("login"), feed: ScreenFeed(fake: fake), input: InputControl(record: fake))
+        let new = try Server(port: port, home: page("index"), login: page("login"), feed: ScreenFeed(fake: fake), input: InputControl(record: fake), clipboard: Clipboard(fake: fake))
         new.onViewing = onViewing
         new.start()
         Watchdog.watch(new.queues)

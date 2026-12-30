@@ -24,6 +24,7 @@ struct Picture {
 enum SourceProblem: String { case permission, capture }
 
 protocol FrameSource: AnyObject {
+    /// `width` is the longer side of the picture. The screen is `Displays.current`.
     /// Called with BGRA pictures, only when something changed.
     var onPicture: ((CVPixelBuffer) -> Void)? { get set }
     var onProblem: ((SourceProblem) -> Void)? { get set }
@@ -66,14 +67,12 @@ final class ScreenSource: NSObject, FrameSource, SCStreamOutput, SCStreamDelegat
 
     private func begin(_ content: SCShareableContent?, _ error: Error?, width: Int, run current: Int) {
         guard current == run else { return }
-        let main = CGMainDisplayID()
-        guard let display = content?.displays.first(where: { $0.displayID == main }) ?? content?.displays.first,
-              display.width > 0 else {
+        let wanted = Displays.current
+        guard let display = content?.displays.first(where: { $0.displayID == wanted.id }), display.width > 0 else {
             return failed("no display available\(error.map { ": \($0.localizedDescription)" } ?? "")", current)
         }
         let config = SCStreamConfiguration()
-        config.width = width
-        config.height = width * display.height / display.width / 2 * 2
+        (config.width, config.height) = Displays.size(display.frame, longest: width)
         config.pixelFormat = kCVPixelFormatType_32BGRA
         config.colorSpaceName = CGColorSpace.sRGB
         config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(rate))

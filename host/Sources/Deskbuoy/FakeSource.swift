@@ -14,10 +14,10 @@ final class FakeSource: FrameSource {
 
     init(queue: DispatchQueue) { self.queue = queue }
 
-    func start(width: Int, rate: Int) {
+    func start(width longest: Int, rate: Int) {
         let clock = ProcessInfo.processInfo.environment["DESKBUOY_FAKE_CLOCK"] == "1"
         stop()
-        let height = width * 10 / 16
+        let (width, height) = Displays.size(Displays.current.bounds, longest: longest)
         let context = CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: ScreenFeed.bitmapInfo.rawValue)!

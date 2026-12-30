@@ -72,6 +72,15 @@ final class ScreenFeed {
         }
     }
 
+    /// Shows the screen chosen in `Displays` from now on.
+    func screenChanged(id: Int) {
+        queue.async { [self] in
+            guard viewer?.id == id else { return }
+            (lastImage, latest) = (nil, nil)
+            startSource()
+        }
+    }
+
     func ready(id: Int) {
         queue.async { [self] in
             guard viewer?.id == id, !isDirect else { return }
@@ -108,8 +117,8 @@ final class ScreenFeed {
 
     private func startSource() {
         guard isDirect else { return source.start(width: sharp ? 1600 : 1024, rate: 20) }
-        let widest = max(1024, CGDisplayPixelsWide(CGMainDisplayID()))
-        source.start(width: small ? 960 : min(sharp ? 1920 : 1440, widest * 2) / 16 * 16, rate: 30)
+        let screen = Displays.current.bounds, longest = Int(max(screen.width, screen.height, 512)) * 2
+        source.start(width: small ? 960 : min(sharp ? 1920 : 1440, longest) / 16 * 16, rate: 30)
     }
 
     /// Handles a connection message from the viewer's page. A new offer replaces an earlier session.
