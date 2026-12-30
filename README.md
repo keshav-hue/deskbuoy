@@ -8,44 +8,50 @@ with no app to install there.**
 Deskbuoy is one small Mac app with a simple web page. It works on new devices with live video, and on old phones that
 other remote desktop apps no longer support.
 
-<img src="docs/window.png" width="440" alt="The Deskbuoy window with a QR code, the link, one-time codes and password settings">
+[![Checks](https://github.com/keshav-hue/deskbuoy/actions/workflows/check.yml/badge.svg)](https://github.com/keshav-hue/deskbuoy/actions/workflows/check.yml)
+[![Release](https://img.shields.io/github/v/release/keshav-hue/deskbuoy)](https://github.com/keshav-hue/deskbuoy/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-- **Live video**, sent straight between your Mac and your device when the networks allow it
-- **Works away from home**, over mobile data, without changing your router
-- **See, tap, scroll, drag and type**, and lock or unlock the Mac
-- **Hear your Mac**, copy and paste text, send and get files, and switch between several screens
-- **Full screen**, or as an app icon on your Home Screen
-- **Password plus one-time codes** you print or write down, so no authenticator app is needed
-- **Tailscale is built in.** You sign in once in your browser
-- **Starts at login and recovers from crashes**
+**[Download](https://github.com/keshav-hue/deskbuoy/releases/latest)** · [Install](#install) · [Using it](#using-it) · [Security](#security) · [Compare](#how-it-compares) · [Questions](#questions)
 
-> **Early version.** The page needs only a browser with JavaScript and WebSockets, and has controls for touch, mouse
-> and keyboard. So far it has been tried on few devices, the oldest with iOS 12. Please
+<img src="docs/window.png" width="400" alt="The Deskbuoy window on the Mac, with a QR code, the link, one-time codes and settings">
+
+## What it does
+
+| | |
+|---|---|
+| **See and control** | Tap, scroll, drag, right-click, type and use shortcuts. Lock and unlock the Mac |
+| **Live video** | Up to 30 pictures a second, sent straight between the Mac and your device when the networks allow it |
+| **Sound** | Hear what the Mac plays |
+| **Clipboard and files** | Copy and paste text and exchange files, in both directions |
+| **Several screens** | Switch between the Mac's screens |
+| **Full screen** | Hide the address bar, or open it from an icon on your Home Screen |
+| **Works anywhere** | Over Wi-Fi or mobile data, without changing your router |
+| **Safe login** | A password plus one-time codes on paper. No authenticator app needed |
+| **One app** | Tailscale is built in. It starts at login and recovers from crashes |
+
+> **Early version.** It has been tried on few devices so far, the oldest with iOS 12. Please
 > [report](../../issues/new/choose) what works and what does not.
-
-## How it compares
-
-| | Deskbuoy | [Chrome Remote Desktop](https://support.google.com/chrome/answer/1649523) | [RustDesk](https://github.com/rustdesk/rustdesk) | [TailRemote](https://github.com/LewisOrton/tailremote) | [Apple Screen Sharing](https://support.apple.com/guide/mac-help/share-the-screen-of-another-mac-mh14066/mac) |
-|---|---|---|---|---|---|
-| On the viewing device | Any browser | Browser on a computer, app on a phone | App, web version in preview | Browser | Another Mac |
-| Away from home | Yes, nothing to set up there | Yes | Yes | The device needs Tailscale or a VPN | See Apple's page |
-| License | MIT, open source | See its page | AGPL-3.0, open source | AGPL-3.0, open source | Part of macOS |
-| Copy and paste | Text | See its page | Yes | Yes | See Apple's page |
-| Files | Yes, up to 500 MB each | See its page | Yes | Yes | See Apple's page |
-| Can also control | Only Macs | Mac, Windows, Linux | Mac, Windows, Linux and more | Mac, Windows, Linux | Only Macs |
-
-Taken from each project's own pages in December 2026. **Choose another one** if you want to
-control Windows or Linux, or need something that has been tested for years. Corrections are welcome.
 
 ## What you need
 
 - A Mac with Apple Silicon and macOS 14 or later
-- A free [Tailscale](https://tailscale.com) account, which you can create during setup
+- A [Tailscale](https://tailscale.com) account, free for personal use. You can create it during setup
 - Any device with a web browser
 
 ## Install
 
-### Build it yourself (recommended)
+### Download
+
+1. Get `Deskbuoy.zip` from the [latest release](https://github.com/keshav-hue/deskbuoy/releases/latest), unzip it and move
+   Deskbuoy to **Applications**.
+2. Open it. **macOS will block it**, because it is not notarized: that needs a paid Apple Developer account.
+3. If you trust it, go to System Settings > Privacy & Security, scroll down and choose **Open Anyway**.
+
+Being careful here is right: this app can control your whole Mac. The download is built by GitHub from the code in
+this repository, and each release lists its checksum. If you prefer, build it yourself:
+
+### Or build it yourself
 
 You need Apple's command line tools (`xcode-select --install`) and [Go](https://go.dev/dl).
 
@@ -54,15 +60,6 @@ git clone https://github.com/keshav-hue/deskbuoy.git
 cd deskbuoy
 scripts/install.sh
 ```
-
-### Or download it
-
-1. Get `Deskbuoy.zip` from [Releases](../../releases), unzip it and move Deskbuoy to **Applications**.
-2. Open it. **macOS will block it**, because it is not notarized: that needs a paid Apple Developer account.
-3. If you trust it, go to System Settings > Privacy & Security, scroll down and choose **Open Anyway**.
-
-Being careful here is right: this app can control your whole Mac. The download is built by GitHub from the code
-in this repository, and each release lists its checksum.
 
 ### Set it up
 
@@ -76,6 +73,8 @@ Deskbuoy guides you through it:
 
 ## Using it
 
+<img src="docs/page.png" width="560" alt="The Deskbuoy page on a phone held sideways, showing a sample screen and the buttons">
+
 With a mouse and keyboard, click and type as usual. With touch:
 
 | Do this | What happens |
@@ -85,12 +84,15 @@ With a mouse and keyboard, click and type as usual. With touch:
 | Hold, then move | Drag |
 | One finger | Scroll |
 | Two fingers | Zoom and move the view |
-| **Keys** | Keyboard, ⌘ ⇧ ⌥ ⌃, esc, tab, arrows and **Lock Mac** |
-| **Keys**, then **Clipboard** | **Get from Mac** fetches the text on the Mac's clipboard. **Paste on Mac** pastes your text there |
-| **Keys**, then **Files** | **Send to Mac** saves to Downloads > Deskbuoy. **Get from Mac** opens a window on the Mac's screen, where you choose the file. Switch this on in the Deskbuoy window first |
-| **Sound** | Plays the Mac's sound. Only with a direct connection |
-| **Full screen** | Hides the browser's address bar |
-| **Screen 1** | Shows the next screen. Only there when the Mac has several |
+
+| Button | What it does |
+|---|---|
+| **Keys** | Opens the keyboard, ⌘ ⇧ ⌥ ⌃, esc, tab, arrows, **Lock Mac**, **Clipboard** and **Files**. Swipe the row for more |
+| **Clipboard** | **Get from Mac** fetches the Mac's text. **Paste on Mac** pastes yours |
+| **Files** | **Send to Mac** saves to Downloads > Deskbuoy. **Get from Mac** opens a window on the Mac's screen, where you choose the file. Up to 500 MB each. Switch files on in the Deskbuoy window first |
+| **Sound** | Plays the Mac's sound. Needs a direct connection |
+| **Full screen** | Hides the address bar |
+| **Screen 1** | Shows the next screen, if the Mac has several |
 | **Sharper** | More detail, more data |
 
 **No full screen on your iPhone?** Safari on many iPhones does not offer it to web pages. Open **Share**, choose **Add to Home
@@ -126,7 +128,8 @@ Deskbuoy puts a login page for your Mac on the public internet. Please understan
 - New codes and a new password need Touch ID or your Mac password.
 - The connection is encrypted between the phone and your Mac. Tailscale passes it on without being able to read it.
 - The public address contains the device name you choose, and appears in public certificate lists.
-- Clipboard text is sent only when you press a button on the page, never by itself, and not while the Mac is locked.
+- Clipboard text is sent only when you press a button on the page, never by itself. The Mac's clipboard cannot be read
+  while the Mac is locked.
 - File transfer is off until you switch it on in the Deskbuoy window, and does not work while the Mac is locked. Received
   files never replace others and are marked as downloads, so macOS warns before opening a program. A file leaves the
   Mac only after someone chooses it in a window on the Mac's screen. Its link works for 10 minutes, or until logout.
@@ -139,6 +142,20 @@ The menu bar icon always shows while Deskbuoy runs and becomes an eye while some
 mode, and none will be added. Use it only on a Mac that is yours.
 
 To report a security problem, see [SECURITY.md](SECURITY.md).
+
+## How it compares
+
+| | Deskbuoy | [Chrome Remote Desktop](https://support.google.com/chrome/answer/1649523) | [RustDesk](https://github.com/rustdesk/rustdesk) | [TailRemote](https://github.com/LewisOrton/tailremote) | [Apple Screen Sharing](https://support.apple.com/guide/mac-help/share-the-screen-of-another-mac-mh14066/mac) |
+|---|---|---|---|---|---|
+| On the viewing device | Any browser | Browser on a computer, app on a phone | App, web version in preview | Browser | Another Mac |
+| Away from home | Yes, nothing to set up there | Yes | Yes | The device needs Tailscale or a VPN | See Apple's page |
+| License | MIT, open source | See its page | AGPL-3.0, open source | AGPL-3.0, open source | Part of macOS |
+| Copy and paste | Text | See its page | Yes | Yes | See Apple's page |
+| Files | Yes, up to 500 MB each | See its page | Yes | Yes | See Apple's page |
+| Can also control | Only Macs | Mac, Windows, Linux | Mac, Windows, Linux and more | Mac, Windows, Linux | Only Macs |
+
+Taken from each project's own pages in December 2026. **Choose another one** if you want to
+control Windows or Linux, or need something that has been tested for years. Corrections are welcome.
 
 ## How it works
 
@@ -169,6 +186,11 @@ live video, control:       Browser ◄══ WebRTC, straight between the two �
 
 **Do I need to open ports on my router?** No.
 
+**Does the other device need Tailscale or an account?** No. Only a browser, your password and a code.
+
+**Is it free?** Deskbuoy is. It also needs a Tailscale account, whose [Personal plan](https://tailscale.com/pricing) is free
+for non-commercial use.
+
 **Is there a Windows or Linux version?** No. The computer you control must be a Mac.
 
 **Why does it say Relay?** Some mobile and office networks block direct connections. Try Wi-Fi, or another network.
@@ -177,7 +199,7 @@ live video, control:       Browser ◄══ WebRTC, straight between the two �
 If you decline, everything else still works.
 
 **macOS asks whether Deskbuoy may paste. Why?** Newer versions of macOS ask before an app reads the clipboard. You can press
-Allow from your phone.
+Allow from your device.
 
 ## Updating and removing
 

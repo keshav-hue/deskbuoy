@@ -2,6 +2,7 @@ name: Check
 on:
   push:
     branches: [main]
+    paths-ignore: ['*.md', 'docs/**']  # nothing to build
   pull_request:
 permissions:
   contents: read
