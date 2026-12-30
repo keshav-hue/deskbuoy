@@ -35,6 +35,7 @@
     <span id="status">Starting…</span>
     <button id="again" type="button" hidden>View here</button>
     <button id="keyboard" type="button">Keys</button>
+    <button id="sound" type="button" hidden>Sound</button>
     <button id="next" type="button" hidden>Screen 1</button>
     <button id="mode" type="button">Sharper</button>
     <button id="logout" type="button">Log out</button>
@@ -64,7 +65,7 @@
       <button type="button" id="clipclose">Close</button>
     </div>
   </div>
-  <div id="stage"><canvas id="screen" width="1024" height="640"></canvas><video id="video" muted autoplay playsinline hidden></video><div id="mark"></div></div>
+  <div id="stage"><canvas id="screen" width="1024" height="640"></canvas><video id="video" muted autoplay playsinline hidden></video><audio id="audio"></audio><div id="mark"></div></div>
 </div>
 <script>
 // Keep this file to ES5: iOS 12 Safari cannot parse newer JavaScript.
@@ -185,6 +186,18 @@
   var video = byId('video'), peer = null, channel = null, direct = false, serverDirect = false;
   var addressServer = '', waitingAddresses = null, directTimer = null, directHeard = 0, directMs = 0, tries = 0;
 
+  // Sound starts only from a tap, which browsers insist on.
+  var audio = byId('audio'), soundTrack = null, soundOn = false;
+  function setSound(on) {
+    soundOn = on;
+    byId('sound').className = on ? 'on' : '';
+    if (!on) { audio.pause(); audio.srcObject = null; return; }
+    audio.srcObject = soundTrack;
+    var playing = audio.play();
+    if (playing && playing.catch) { playing.catch(function () { if (soundOn) { setSound(false); send('sound:off'); notice('This browser did not allow sound.', true); } }); }
+  }
+  byId('sound').onclick = function () { setSound(!soundOn); send(soundOn ? 'sound:on' : 'sound:off'); };
+
   function tryDirect() {
     clearTimeout(directTimer);
     if (!window.RTCPeerConnection || !ws || peer) { return; }
@@ -193,7 +206,7 @@
       mine = new RTCPeerConnection(addressServer ? { iceServers: [{ urls: addressServer }] } : {});
       peer = mine;
       channel = mine.createDataChannel('input');
-      if (mine.addTransceiver) { mine.addTransceiver('video', { direction: 'recvonly' }); }
+      if (mine.addTransceiver) { mine.addTransceiver('video', { direction: 'recvonly' }); mine.addTransceiver('audio', { direction: 'recvonly' }); }
     } catch (error) { endDirect(); return; }
     waitingAddresses = [];
     tries += 1;
@@ -214,11 +227,15 @@
         if ('jitterBufferTarget' in event.receiver) { event.receiver.jitterBufferTarget = 0; }
         if ('playoutDelayHint' in event.receiver) { event.receiver.playoutDelayHint = 0; }
       }
+      if (event.track.kind === 'audio') {
+        soundTrack = event.streams[0] || new MediaStream([event.track]);
+        return;
+      }
       video.srcObject = event.streams[0] || new MediaStream([event.track]);
       var playing = video.play();
       if (playing && playing.catch) { playing.catch(function () {}); }
     };
-    mine.createOffer(mine.addTransceiver ? {} : { offerToReceiveVideo: true }).then(function (offer) {
+    mine.createOffer(mine.addTransceiver ? {} : { offerToReceiveVideo: true, offerToReceiveAudio: true }).then(function (offer) {
       return mine.setLocalDescription(offer).then(function () {
         if (mine === peer) { send('rtc:' + JSON.stringify({ type: 'offer', sdp: offer.sdp })); }
       });
@@ -250,6 +267,7 @@
     problem = '';
     video.hidden = false;
     canvas.hidden = true;
+    byId('sound').hidden = !soundTrack;
     place();
   }
   video.addEventListener('loadeddata', showDirect);
@@ -262,6 +280,9 @@
     if (peer) { try { peer.close(); } catch (error) { /* already closed */ } }
     peer = null; channel = null; serverDirect = false; waitingAddresses = null;
     video.srcObject = null;
+    if (soundOn) { setSound(false); }
+    soundTrack = null;
+    byId('sound').hidden = true;
     if (direct) { direct = false; tries = 0; video.hidden = true; canvas.hidden = false; place(); }
     // Networks change, so try again later, less and less often.
     if (addressServer && ws) { directTimer = setTimeout(tryDirect, Math.min(15000 * Math.pow(2, tries), 300000)); }

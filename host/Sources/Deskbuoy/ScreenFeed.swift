@@ -48,6 +48,7 @@ final class ScreenFeed {
             self.latest = Picture(image)
             self.sendChanges()
         }
+        source.onSound = { [weak self] in self?.soundEncoder?.encode($0) }
         source.onProblem = { [weak self] in self?.viewer?.problem($0) }
     }
 
@@ -108,6 +109,8 @@ final class ScreenFeed {
     private var sharp = false
     private var direct: DirectVideo?
     private var encoder: VideoEncoder?
+    private var soundEncoder: SoundEncoder?
+    private var soundWanted = false
     private var isDirect = false
     private var small = false
     private var smallChanged = Date.distantPast
@@ -116,9 +119,20 @@ final class ScreenFeed {
     private var repeats = 0
 
     private func startSource() {
-        guard isDirect else { return source.start(width: sharp ? 1600 : 1024, rate: 20) }
+        guard isDirect else { return source.start(width: sharp ? 1600 : 1024, rate: 20, sound: false) }
         let screen = Displays.current.bounds, longest = Int(max(screen.width, screen.height, 512)) * 2
-        source.start(width: small ? 960 : min(sharp ? 1920 : 1440, longest) / 16 * 16, rate: 30)
+        source.start(width: small ? 960 : min(sharp ? 1920 : 1440, longest) / 16 * 16, rate: 30, sound: soundWanted)
+    }
+
+    /// Sound needs the direct connection. It is off for every new connection until the viewer asks.
+    func sound(id: Int, on: Bool) {
+        queue.async { [self] in
+            guard viewer?.id == id, isDirect, on != soundWanted else { return }
+            soundWanted = on
+            let session = direct
+            soundEncoder = on ? SoundEncoder { [weak session] in session?.sound($0) } : nil
+            startSource()
+        }
     }
 
     /// Handles a connection message from the viewer's page. A new offer replaces an earlier session.
@@ -187,6 +201,7 @@ final class ScreenFeed {
         direct?.stop()
         encoder?.close()
         (direct, encoder, lastImage, isDirect) = (nil, nil, nil, false)
+        (soundEncoder, soundWanted) = (nil, false)
     }
 
     private func backToPictures() {

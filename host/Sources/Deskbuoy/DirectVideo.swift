@@ -52,6 +52,14 @@ final class DirectVideo {
 
     func signal(_ json: String) { send("S", Data(json.utf8)) }
 
+    /// Sound that cannot be sent in time is dropped, because late sound is worse than a short gap.
+    func sound(_ packet: Data) {
+        lock.lock()
+        let behind = waiting > 8
+        lock.unlock()
+        if !behind { send("A", packet) }
+    }
+
     /// May be called from any thread. Returns false if the picture was dropped because the helper is behind.
     func video(_ time: UInt64, _ picture: Data) -> Bool {
         lock.lock()

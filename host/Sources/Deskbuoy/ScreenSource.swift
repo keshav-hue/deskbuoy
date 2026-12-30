@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import CoreMedia
 import ScreenCaptureKit
 
@@ -28,7 +29,9 @@ protocol FrameSource: AnyObject {
     /// Called with BGRA pictures, only when something changed.
     var onPicture: ((CVPixelBuffer) -> Void)? { get set }
     var onProblem: ((SourceProblem) -> Void)? { get set }
-    func start(width: Int, rate: Int)
+    /// The Mac's sound, only when started with `sound`.
+    var onSound: ((AVAudioPCMBuffer) -> Void)? { get set }
+    func start(width: Int, rate: Int, sound: Bool)
     func stop()
 }
 
@@ -36,18 +39,20 @@ protocol FrameSource: AnyObject {
 final class ScreenSource: NSObject, FrameSource, SCStreamOutput, SCStreamDelegate {
     var onPicture: ((CVPixelBuffer) -> Void)?
     var onProblem: ((SourceProblem) -> Void)?
+    var onSound: ((AVAudioPCMBuffer) -> Void)?
     private let queue: DispatchQueue
     private var stream: SCStream?
     private var run = 0
     private var wantedWidth: Int?
     private var rate = 20
+    private var sound = false
     private var gotPicture = false
 
     init(queue: DispatchQueue) { self.queue = queue }
 
-    func start(width: Int, rate: Int) {
+    func start(width: Int, rate: Int, sound: Bool) {
         stop()
-        (wantedWidth, self.rate) = (width, rate)
+        (wantedWidth, self.rate, self.sound) = (width, rate, sound)
         guard CGPreflightScreenCaptureAccess() else {
             onProblem?(.permission)
             return retry(run)
@@ -78,9 +83,16 @@ final class ScreenSource: NSObject, FrameSource, SCStreamOutput, SCStreamDelegat
         config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(rate))
         config.queueDepth = 6  // one stays in use for sharpening the video
         config.showsCursor = true
+        if sound {
+            config.capturesAudio = true
+            (config.sampleRate, config.channelCount) = (48000, 2)
+        }
 
         let new = SCStream(filter: SCContentFilter(display: display, excludingWindows: []), configuration: config, delegate: self)
-        do { try new.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue) } catch {
+        do {
+            try new.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
+            if sound { try new.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue) }
+        } catch {
             return failed(error.localizedDescription, current)
         }
         stream = new
@@ -107,7 +119,7 @@ final class ScreenSource: NSObject, FrameSource, SCStreamOutput, SCStreamDelegat
     private func retry(_ current: Int) {
         queue.asyncAfter(deadline: .now() + 2) { [weak self] in
             guard let self, current == self.run, let width = self.wantedWidth else { return }
-            self.start(width: width, rate: self.rate)
+            self.start(width: width, rate: self.rate, sound: self.sound)
         }
     }
 
@@ -118,11 +130,23 @@ final class ScreenSource: NSObject, FrameSource, SCStreamOutput, SCStreamDelegat
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
+        if type == .audio, stream === self.stream { return heard(sample) }
         guard stream === self.stream, type == .screen,
               let info = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
               let status = info.first?[.status] as? Int, status == SCFrameStatus.complete.rawValue,
               let image = CMSampleBufferGetImageBuffer(sample) else { return }
         gotPicture = true
         onPicture?(image)
+    }
+
+    private func heard(_ sample: CMSampleBuffer) {
+        guard let description = CMSampleBufferGetFormatDescription(sample) else { return }
+        let format = AVAudioFormat(cmAudioFormatDescription: description)
+        let frames = AVAudioFrameCount(CMSampleBufferGetNumSamples(sample))
+        guard frames > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else { return }
+        buffer.frameLength = frames
+        guard CMSampleBufferCopyPCMDataIntoAudioBufferList(
+            sample, at: 0, frameCount: Int32(frames), into: buffer.mutableAudioBufferList) == noErr else { return }
+        onSound?(buffer)
     }
 }

@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreGraphics
 import CoreText
 import CoreVideo
@@ -9,14 +10,17 @@ import Foundation
 final class FakeSource: FrameSource {
     var onPicture: ((CVPixelBuffer) -> Void)?
     var onProblem: ((SourceProblem) -> Void)?
+    var onSound: ((AVAudioPCMBuffer) -> Void)?
+    private var toneTimer: DispatchSourceTimer?
     private let queue: DispatchQueue
     private var timer: DispatchSourceTimer?
 
     init(queue: DispatchQueue) { self.queue = queue }
 
-    func start(width longest: Int, rate: Int) {
+    func start(width longest: Int, rate: Int, sound: Bool) {
         let clock = ProcessInfo.processInfo.environment["DESKBUOY_FAKE_CLOCK"] == "1"
         stop()
+        if sound { startTone() }
         let (width, height) = Displays.size(Displays.current.bounds, longest: longest)
         let context = CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
@@ -66,5 +70,28 @@ final class FakeSource: FrameSource {
     func stop() {
         timer?.cancel()
         timer = nil
+        toneTimer?.cancel()
+        toneTimer = nil
+    }
+
+    /// A 440 Hz tone, so the checks can recognise it.
+    private func startTone() {
+        let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
+        var at = 0
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: 0.02)
+        timer.setEventHandler { [weak self] in
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 960)!
+            buffer.frameLength = 960
+            for i in 0..<960 {
+                let value = Float(sin(Double(at + i) * 2 * .pi * 440 / 48000)) * 0.3
+                buffer.floatChannelData![0][i] = value
+                buffer.floatChannelData![1][i] = value
+            }
+            at += 960
+            self?.onSound?(buffer)
+        }
+        timer.resume()
+        toneTimer = timer
     }
 }

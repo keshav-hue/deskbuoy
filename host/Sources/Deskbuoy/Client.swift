@@ -271,6 +271,9 @@ final class Client {
             server.view(self, id: id, width: 1600)
         } else if text.hasPrefix("rtc:") {
             server.direct(String(text.dropFirst(4)), from: self, id: id)
+        } else if text == "sound:on" || text == "sound:off" {
+            server.sessions.touch(token)
+            server.feed.sound(id: id, on: text == "sound:on")
         } else if text == "rtcstop" {
             server.feed.stopDirect(id: id)
         } else if text.hasPrefix("screen:"), let index = Int(text.dropFirst(7)) {

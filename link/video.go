@@ -19,6 +19,7 @@ import (
 	"github.com/pion/rtp"
 	"github.com/pion/rtp/codecs"
 	"github.com/pion/webrtc/v4"
+	"github.com/pion/webrtc/v4/pkg/media"
 )
 
 // Direct video: one process for one viewer. The Deskbuoy server starts it after a login and ends it by
@@ -28,6 +29,7 @@ import (
 const (
 	msgSignal    = 'S' // JSON to or from the browser: an offer, an answer or a candidate
 	msgVideo     = 'V' // from the app: time in microseconds (8 bytes), then one H.264 picture (Annex B)
+	msgSound     = 'A' // from the app: 20 milliseconds of Opus sound
 	msgInput     = 'I' // to the app: a mouse or keyboard message
 	msgKey       = 'K' // to the app: the browser needs a complete picture
 	msgBitrate   = 'B' // to the app: bits per second the connection can carry (4 bytes)
@@ -35,10 +37,11 @@ const (
 )
 
 const (
-	maxMessage = 8 << 20
-	maxInput   = 4 << 10
-	minBitrate = 300_000
-	maxBitrate = 12_000_000
+	maxMessage   = 8 << 20
+	maxInput     = 4 << 10
+	startBitrate = 2_500_000
+	minBitrate   = 300_000
+	maxBitrate   = 12_000_000
 )
 
 type pipe struct {
@@ -79,7 +82,7 @@ type signal struct {
 
 func runVideo(in io.Reader, out io.Writer, stun string) error {
 	app := &pipe{out: out}
-	peer, track, err := newPeer(app, stun)
+	peer, track, sound, pace, err := newPeer(app, stun)
 	if err != nil {
 		return err
 	}
@@ -94,11 +97,11 @@ func runVideo(in io.Reader, out io.Writer, stun string) error {
 			done <- errors.New("the direct connection ended")
 		}
 	})
-	go func() { done <- serve(bufio.NewReaderSize(in, 1<<20), app, peer, track) }()
+	go func() { done <- serve(bufio.NewReaderSize(in, 1<<20), app, peer, track, sound, pace) }()
 	return <-done
 }
 
-func newPeer(app *pipe, stun string) (*webrtc.PeerConnection, *webrtc.TrackLocalStaticRTP, error) {
+func newPeer(app *pipe, stun string) (*webrtc.PeerConnection, *webrtc.TrackLocalStaticRTP, *webrtc.TrackLocalStaticSample, *pacer, error) {
 	h264 := webrtc.RTPCodecCapability{
 		MimeType:    webrtc.MimeTypeH264,
 		ClockRate:   90000,
@@ -107,30 +110,30 @@ func newPeer(app *pipe, stun string) (*webrtc.PeerConnection, *webrtc.TrackLocal
 			{Type: "nack"}, {Type: "nack", Parameter: "pli"}, {Type: "ccm", Parameter: "fir"},
 		},
 	}
-	media := &webrtc.MediaEngine{}
-	if err := media.RegisterCodec(webrtc.RTPCodecParameters{RTPCodecCapability: h264, PayloadType: 102}, webrtc.RTPCodecTypeVideo); err != nil {
-		return nil, nil, err
+	opus := webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2, SDPFmtpLine: "minptime=10;useinbandfec=1"}
+	engine := &webrtc.MediaEngine{}
+	if err := engine.RegisterCodec(webrtc.RTPCodecParameters{RTPCodecCapability: h264, PayloadType: 102}, webrtc.RTPCodecTypeVideo); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if err := engine.RegisterCodec(webrtc.RTPCodecParameters{RTPCodecCapability: opus, PayloadType: 111}, webrtc.RTPCodecTypeAudio); err != nil {
+		return nil, nil, nil, nil, err
 	}
 	// Measure how much the connection can carry, so the picture never piles up on the way.
 	registry := &interceptor.Registry{}
+	pace := newPacer(func(bits int) { app.send(msgBitrate, binary.BigEndian.AppendUint32(nil, uint32(bits))) })
 	control, err := cc.NewInterceptor(func() (cc.BandwidthEstimator, error) {
-		return gcc.NewSendSideBWE(gcc.SendSideBWEInitialBitrate(2_500_000),
+		return gcc.NewSendSideBWE(gcc.SendSideBWEInitialBitrate(startBitrate), gcc.SendSideBWEPacer(pace),
 			gcc.SendSideBWEMinBitrate(minBitrate), gcc.SendSideBWEMaxBitrate(maxBitrate))
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, nil, err
 	}
-	control.OnNewPeerConnection(func(_ string, estimator cc.BandwidthEstimator) {
-		estimator.OnTargetBitrateChange(func(bits int) {
-			app.send(msgBitrate, binary.BigEndian.AppendUint32(nil, uint32(bits)))
-		})
-	})
 	registry.Add(control)
-	if err := webrtc.ConfigureTWCCHeaderExtensionSender(media, registry); err != nil {
-		return nil, nil, err
+	if err := webrtc.ConfigureTWCCHeaderExtensionSender(engine, registry); err != nil {
+		return nil, nil, nil, nil, err
 	}
-	if err := webrtc.RegisterDefaultInterceptors(media, registry); err != nil {
-		return nil, nil, err
+	if err := webrtc.RegisterDefaultInterceptors(engine, registry); err != nil {
+		return nil, nil, nil, nil, err
 	}
 	settings := webrtc.SettingEngine{}
 	settings.SetICETimeouts(4*time.Second, 6*time.Second, time.Second)
@@ -139,19 +142,35 @@ func newPeer(app *pipe, stun string) (*webrtc.PeerConnection, *webrtc.TrackLocal
 	if stun != "" {
 		config.ICEServers = []webrtc.ICEServer{{URLs: []string{stun}}}
 	}
-	api := webrtc.NewAPI(webrtc.WithMediaEngine(media), webrtc.WithInterceptorRegistry(registry), webrtc.WithSettingEngine(settings))
+	api := webrtc.NewAPI(webrtc.WithMediaEngine(engine), webrtc.WithInterceptorRegistry(registry), webrtc.WithSettingEngine(settings))
 	peer, err := api.NewPeerConnection(config)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	track, err := webrtc.NewTrackLocalStaticRTP(h264, "screen", "deskbuoy")
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	sender, err := peer.AddTrack(track)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, nil, err
 	}
+	// A stream of its own: otherwise browsers hold the picture back to match it with the sound.
+	sound, err := webrtc.NewTrackLocalStaticSample(opus, "sound", "deskbuoy-sound")
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	soundSender, err := peer.AddTrack(sound)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	go func() {
+		for {
+			if _, _, err := soundSender.ReadRTCP(); err != nil {
+				return
+			}
+		}
+	}()
 	go func() {
 		for {
 			packets, _, err := sender.ReadRTCP()
@@ -186,15 +205,18 @@ func newPeer(app *pipe, stun string) (*webrtc.PeerConnection, *webrtc.TrackLocal
 			}
 		})
 	})
-	return peer, track, nil
+	return peer, track, sound, pace, nil
 }
 
-func serve(in io.Reader, app *pipe, peer *webrtc.PeerConnection, track *webrtc.TrackLocalStaticRTP) error {
+func serve(in io.Reader, app *pipe, peer *webrtc.PeerConnection, track *webrtc.TrackLocalStaticRTP, sound *webrtc.TrackLocalStaticSample, pace *pacer) error {
 	packets := rtp.NewPacketizer(1200, 0, 0, &codecs.H264Payloader{}, rtp.NewRandomSequencer(), 90000)
 	for {
 		kind, content, err := receive(in)
 		if err != nil {
 			return nil // the app closed the session
+		}
+		if kind != msgSignal {
+			pace.sent(len(content))
 		}
 		switch kind {
 		case msgSignal:
@@ -204,6 +226,10 @@ func serve(in io.Reader, app *pipe, peer *webrtc.PeerConnection, track *webrtc.T
 			}
 			if err := apply(s, app, peer); err != nil {
 				return err
+			}
+		case msgSound:
+			if err := sound.WriteSample(media.Sample{Data: content, Duration: 20 * time.Millisecond}); err != nil {
+				log.Printf("sending sound: %v", err)
 			}
 		case msgVideo:
 			if len(content) < 9 {

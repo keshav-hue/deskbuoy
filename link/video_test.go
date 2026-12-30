@@ -54,6 +54,8 @@ func TestVideoAndInputGoThrough(t *testing.T) {
 	}
 	defer browser.Close()
 	browser.AddTransceiverFromKind(webrtc.RTPCodecTypeVideo, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly})
+	browser.AddTransceiverFromKind(webrtc.RTPCodecTypeAudio, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly})
+	heard := make(chan []byte, 10)
 	channel, _ := browser.CreateDataChannel("input", nil)
 	pong, stamps := make(chan string, 1), make(chan uint32, 10)
 	channel.OnOpen(func() { channel.SendText("ping:7"); channel.SendText("click:1:2:left:1:-") })
@@ -63,6 +65,10 @@ func TestVideoAndInputGoThrough(t *testing.T) {
 			packet, _, err := track.ReadRTP()
 			if err != nil {
 				return
+			}
+			if track.Kind() == webrtc.RTPCodecTypeAudio {
+				heard <- packet.Payload
+				continue
 			}
 			if packet.Marker {
 				stamps <- packet.Timestamp
@@ -112,6 +118,15 @@ func TestVideoAndInputGoThrough(t *testing.T) {
 	first, second := <-stamps, <-stamps
 	if second-first != 180_000 {
 		t.Fatalf("time between pictures: %d", second-first)
+	}
+	a.send(msgSound, []byte("opus packet"))
+	select {
+	case h := <-heard:
+		if string(h) != "opus packet" {
+			t.Fatalf("%q", h)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no sound")
 	}
 	a.in.Close()
 	a.ends()
