@@ -20,8 +20,23 @@ const mouse = () => spawnSync('powershell', ['-NoProfile', '-Command', 'Add-Type
 {
   const fresh = fs.mkdtempSync(path.join(os.tmpdir(), 'deskbuoy-')), first = spawn(bin, [], { env: { ...env, DESKBUOY_HOME: fresh } })
   await sleep(12000)
-  const keys = `${password}{TAB}${password}{ENTER}`
-  spawnSync('powershell', ['-NoProfile', '-Command', `$w = New-Object -ComObject WScript.Shell; $w.AppActivate('Deskbuoy') | Out-Null; Start-Sleep -Milliseconds 500; $w.SendKeys('${keys}')`])
+  // Clicks into the first field, types and takes pictures before and after.
+  const shots = pictures ? path.resolve(pictures) : ''
+  if (shots) fs.mkdirSync(shots, { recursive: true })
+  const script = `
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -Namespace U -Name M -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(int f, int x, int y, int d, int e); [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'
+[U.M]::SetProcessDPIAware() | Out-Null
+$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+function shot($n) { if ('${shots}') { $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save('${shots}\\setup-' + $n + '.png') } }
+$height = [Math]::Min(720, [Math]::Floor($b.Height * 0.85))
+[System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ([int]($b.Width / 2)), ([int](($b.Height - $height) / 2 + 257))
+[U.M]::mouse_event(2, 0, 0, 0, 0); [U.M]::mouse_event(4, 0, 0, 0, 0)
+Start-Sleep -Milliseconds 500
+[System.Windows.Forms.SendKeys]::SendWait('${password}{TAB}${password}'); Start-Sleep 1; shot 1
+[System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 5; shot 2`
+  const typing = spawnSync('powershell', ['-NoProfile', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { encoding: 'utf8' })
+  if (typing.stderr) console.log(typing.stderr.slice(0, 1500))
   ok('a login can be created in the window', await until(() => fs.existsSync(fresh + '/auth.json'), 15000))
   const key = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'
   ok('app will start at sign-in', await until(() => spawnSync('reg', ['query', key, '/v', 'Deskbuoy'], { encoding: 'utf8' }).stdout.includes('Deskbuoy.exe" -background'), 3000))
