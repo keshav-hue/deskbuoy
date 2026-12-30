@@ -28,6 +28,7 @@ var pageChanges = [][2]string{
 	{`data-mod="c">⌘<`, `data-mod="c">Ctrl<`},
 	{`data-mod="o">⌥<`, `data-mod="o">Alt<`},
 	{`data-mod="t">⌃<`, `data-mod="w">⊞<`},
+	{`byId('sound').hidden = !soundTrack;`, `byId('sound').hidden = true;`},
 	{`id="clipboard">`, `id="clipboard" hidden>`},
 }
 

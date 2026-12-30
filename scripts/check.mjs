@@ -254,9 +254,11 @@ async function direct() {
   const pictures = updates(a).length; await sleep(1500)
   ok('pictures stop meanwhile', updates(a).length === pictures)
   ok('no sound unless asked', !lines().some(l => l.startsWith('sound')))
+  if (!other) {
   a.write(msg('sound:on')); ok('sound is sent when asked', await until(() => lines().filter(l => l.startsWith('sound')).length > 20))
   a.write(msg('sound:off')); await sleep(400); const quiet = lines().filter(l => l.startsWith('sound')).length; await sleep(400)
   ok('and stops again', lines().filter(l => l.startsWith('sound')).length === quiet)
+  }
   let n = events(); a.write(msg('rtc:{"input":"click:1:1:left:1:-"}'))
   ok('control works over the direct connection', await until(() => events() === n + 3))
   a.write(msg('rtc:{"crash":1}'))
@@ -393,8 +395,9 @@ async function timing() {
   ok('recovers after the limit', (await req(port, 'GET', '/')).status === 200 && server.exitCode === null)
 }
 
-// The Windows version does not have direct video, the clipboard, several screens and files yet.
-const parts = other ? [basics, viewing, control, timing] : [basics, viewing, control, direct, clipboardAndScreens, files, timing]
+// The Windows version does not have the clipboard, sound, several screens and files yet.
+// The stand-in helper is a script, which Windows cannot start. scripts/check-windows.mjs uses the real one.
+const parts = other ? [basics, viewing, control, ...(onWindows ? [] : [direct]), timing] : [basics, viewing, control, direct, clipboardAndScreens, files, timing]
 try { await Promise.all(parts.map(part => part())) } catch (e) { failed++; console.log('FAIL', e) }
 servers.forEach(s => s.kill())
 console.log(failed ? `${failed} FAILED` : 'All checks passed')

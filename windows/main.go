@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/exec"
 	"strings"
 )
 
@@ -37,7 +38,13 @@ func main() {
 	if !hasLogin() {
 		fail("No login yet. Run this first: Deskbuoy setup")
 	}
-	s := newServer(&feed{newSource: func() source { return &fakeSource{} }}, newInput(fakeHands{}))
+	s := newServer(&feed{
+		newSource:  func() source { return &fakeSource{} },
+		newEncoder: func(_, _, _ int) (encoder, error) { return fakeEncoder{}, nil },
+		newDirect: func(onEvent func(byte, []byte)) *directVideo {
+			return startDirect(os.Getenv("DESKBUOY_LINK"), func(*exec.Cmd) {}, onEvent)
+		},
+	}, newInput(fakeHands{}))
 	l, err := s.listen(port())
 	if err == nil {
 		err = s.serve(l)

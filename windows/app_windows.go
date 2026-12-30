@@ -31,6 +31,25 @@ func showProblem(message string) {
 	}
 }
 
+func newWindowsEncoder(width, height, bitrate int) (encoder, error) {
+	if err := win.StartMedia(); err != nil {
+		return nil, err
+	}
+	e, err := win.NewEncoder(width, height, bitrate)
+	if err != nil {
+		win.StopMedia()
+		return nil, err
+	}
+	return &windowsEncoder{e}, nil
+}
+
+type windowsEncoder struct{ *win.Encoder }
+
+func (e *windowsEncoder) Close() {
+	e.Encoder.Close()
+	win.StopMedia()
+}
+
 // app is the tray icon and the window. The window talks to it with direct calls, not over the network,
 // so other programs and websites cannot use its buttons.
 type app struct {
@@ -81,13 +100,19 @@ func runApp() {
 		fail(err.Error())
 	}
 	a := &app{awake: make(chan struct{}, 1)}
-	a.server = newServer(&feed{newSource: func() source { return &screenSource{} }}, newInput(&realHands{}))
+	helper := filepath.Join(filepath.Dir(own), "DeskbuoyLink.exe")
+	hidden := func(c *exec.Cmd) {
+		c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+	}
+	a.server = newServer(&feed{
+		newSource:  func() source { return &screenSource{} },
+		newEncoder: newWindowsEncoder,
+		newDirect:  func(onEvent func(byte, []byte)) *directVideo { return startDirect(helper, hidden, onEvent) },
+	}, newInput(&realHands{}))
 	a.server.onViewing = func(on bool) { go a.viewingChanged(on) }
-	a.link = &link{helper: filepath.Join(filepath.Dir(own), "DeskbuoyLink.exe"), folder: filepath.Join(dataFolder, "tailscale"), port: port(),
+	a.link = &link{helper: helper, folder: filepath.Join(dataFolder, "tailscale"), port: port(),
 		state: linkState{Kind: "off"}, onChange: func(linkState) { a.changed() },
-		prepare: func(c *exec.Cmd) {
-			c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
-		}}
+		prepare: hidden}
 	a.tray = &win.Tray{Open: a.open, Quit: func() { logf("Quit") }, Tip: a.tip}
 
 	listener, err := a.server.listen(port())
@@ -219,12 +244,13 @@ type uiState struct {
 	SignedIn  bool      `json:"signedIn"`
 	Startup   bool      `json:"startup"`
 	Awake     bool      `json:"awake"`
+	Direct    bool      `json:"direct"`
 }
 
 func (a *app) state() uiState {
 	s, link := loadSettings(), a.link.current()
 	out := uiState{Version: version, HasLogin: hasLogin(), SetupDone: s.SetupDone, Viewing: a.server.isViewed(), Link: link,
-		Name: s.Name, SignedIn: s.SignedIn, Startup: startsAtSignIn(), Awake: s.Awake}
+		Name: s.Name, SignedIn: s.SignedIn, Startup: startsAtSignIn(), Awake: s.Awake, Direct: s.Direct}
 	if out.HasLogin {
 		auth, err := loadAuth()
 		out.Broken, out.CodesLeft = err != nil, len(auth.Codes)
@@ -304,6 +330,8 @@ func (a *app) act(name, value string) {
 	case "awake":
 		changeSettings(func(s *settings) { s.Awake = value == "on" })
 		a.changed()
+	case "direct":
+		changeSettings(func(s *settings) { s.Direct = value == "on" })
 	case "logout":
 		if err := logoutEveryone(); err != nil {
 			a.say(err.Error(), true)

@@ -11,6 +11,7 @@ import (
 var (
 	mfplat         = windows.NewLazySystemDLL("mfplat.dll")
 	mfStartup      = mfplat.NewProc("MFStartup")
+	mfShutdown     = mfplat.NewProc("MFShutdown")
 	mfEnum         = mfplat.NewProc("MFTEnumEx")
 	mfMediaType    = mfplat.NewProc("MFCreateMediaType")
 	mfSample       = mfplat.NewProc("MFCreateSample")
@@ -37,6 +38,10 @@ var (
 	rateControl = guid("1C0608E9-370C-4710-8A58-CB6181C42423")
 	meanBitrate = guid("F7222374-2144-4815-B550-A37F8E12EE52")
 	groupSize   = guid("95F31B26-95A4-41AA-9303-246A7FC6EEF1")
+	matrix      = guid("3E23D450-2C75-4D25-A00E-B91670D12327")
+	primaries   = guid("DBFBE4D7-0740-4EE0-8192-850AB0E21935")
+	transfer    = guid("5FB0FCE9-BE5C-4935-A811-EC838F8EED93")
+	lightRange  = guid("C21B8EE5-B956-4071-8DAF-325EDF5CAB11")
 	forceKey    = guid("398C1B98-8353-475A-9EF2-8F265D260345")
 )
 
@@ -71,6 +76,12 @@ func StartMedia() error {
 	windows.CoInitializeEx(0, windows.COINIT_MULTITHREADED)
 	code, _, _ := mfStartup.Call(mfVersion, 0)
 	return check("MFStartup", code)
+}
+
+// StopMedia must follow every StartMedia that worked, on the same thread.
+func StopMedia() {
+	mfShutdown.Call()
+	windows.CoUninitialize()
 }
 
 func findEncoders(flags uintptr) ([]*object, error) {
@@ -204,12 +215,20 @@ func (e *Encoder) setType(index int, what string, sub *windows.GUID, bitrate uin
 	pair(frameSize, e.width, e.height)
 	pair(frameRate, 30, 1)
 	pair(pixelAspect, 1, 1)
+	// The colors of ToNV12: BT.709 with 16 as black and 235 as white.
+	small(matrix, 1)
+	small(primaries, 2)
+	small(transfer, 5)
+	small(lightRange, 2)
 	if bitrate > 0 {
 		small(avgBitrate, bitrate)
 		small(profile, baseline)
 	}
 	return check(what, e.transform.call(index, 0, uintptr(unsafe.Pointer(t)), 0))
 }
+
+// SetBitrate changes how much data the following pictures may use, in bits per second.
+func (e *Encoder) SetBitrate(bits int) { e.set("new bitrate", meanBitrate, number(uint32(bits))) }
 
 func newSample(size uint32) (sample, buffer *object, err error) {
 	code, _, _ := mfSample.Call(uintptr(unsafe.Pointer(&sample)))

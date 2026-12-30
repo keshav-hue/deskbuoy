@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -82,6 +83,10 @@ func (s *server) serve(l net.Listener) error {
 			s.mu.Lock()
 			s.sessions.removeExpired()
 			s.dropLoggedOut()
+			if s.viewer != nil && !loadSettings().Direct {
+				s.feed.stopDirect(s.viewer.id)
+				s.viewer.note("direct:off")
+			}
 			s.mu.Unlock()
 		}
 	}()
@@ -195,6 +200,28 @@ func (s *server) forward(c *socket, opcode byte, data []byte) {
 	}
 }
 
+// direct passes on connection messages for direct video. Only the viewing device can start it.
+func (s *server) direct(c *socket, json string) {
+	if s.viewer != c || !loadSettings().Direct {
+		c.note("direct:off")
+		return
+	}
+	s.feed.signal(c.id, json, func(kind byte, content []byte) {
+		switch kind {
+		case 'S':
+			s.forward(c, 1, append([]byte("rtc:"), content...))
+		case 'I':
+			s.message(c, string(content)) // checks the login again
+		case 'C':
+			logf("Direct video started")
+			s.forward(c, 1, []byte("direct:on"))
+		case 0:
+			logf("Direct video ended")
+			s.forward(c, 1, []byte("direct:off"))
+		}
+	})
+}
+
 // message handles one text message from the page. The login is checked for every single one.
 func (s *server) message(c *socket, text string) {
 	s.mu.Lock()
@@ -205,11 +232,22 @@ func (s *server) message(c *socket, text string) {
 	used := true
 	switch {
 	case text == "hello":
-		c.note("direct:off") // direct video comes with version 0.7.0
+		// Tells the page whether it may try direct video, and which server to ask for its address.
+		if loadSettings().Direct {
+			c.note("direct:try:" + addressServer)
+		} else {
+			c.note("direct:off")
+		}
 		used = false
 	case text == "active":
 	case len(text) > 5 && text[:5] == "ping:":
 		c.note(text)
+		used = false
+	case strings.HasPrefix(text, "rtc:"):
+		s.direct(c, text[4:])
+		used = false
+	case text == "rtcstop":
+		s.feed.stopDirect(c.id)
 		used = false
 	case text == "ready":
 		s.feed.ready(c.id)

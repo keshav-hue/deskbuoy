@@ -13,7 +13,8 @@ type settings struct {
 	Name      string `json:"name"`
 	SetupDone bool   `json:"setupDone"`
 	SignedIn  bool   `json:"signedIn"`
-	Awake     bool   `json:"awake"` // keep the PC from falling asleep while the link is on
+	Awake     bool   `json:"awake"`  // keep the PC from falling asleep while the link is on
+	Direct    bool   `json:"direct"` // send video straight to the browser when the networks allow it
 }
 
 var settingsLock sync.Mutex
@@ -21,7 +22,7 @@ var settingsLock sync.Mutex
 func settingsPath() string { return filepath.Join(dataFolder, "settings.json") }
 
 func loadSettings() settings {
-	s := settings{Name: "my-desk", Awake: true} // missing values keep these
+	s := settings{Name: "my-desk", Awake: true, Direct: true} // missing values keep these
 	if data, err := os.ReadFile(settingsPath()); err == nil {
 		json.Unmarshal(data, &s)
 	}

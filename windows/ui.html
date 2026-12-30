@@ -79,6 +79,7 @@
   <h2>Options</h2>
   <label class="row"><input id="startup" type="checkbox"><span>Start Deskbuoy when I sign in to Windows</span></label>
   <label class="row"><input id="awake" type="checkbox"><span>Keep this PC awake while the link is on<br><span class="soft">A sleeping PC cannot be reached. This uses more power.</span></span></label>
+  <label class="row"><input id="direct" type="checkbox"><span>Send video directly when possible<br><span class="soft">Much less delay than the relay. Your devices and an address server (Cloudflare) then see each other's internet address, but only your device gets the picture.</span></span></label>
 </section>
 
 <section id="manage" hidden>
@@ -161,6 +162,7 @@ function draw(s) {
   show('options', rest)
   $('startup').checked = s.startup
   $('awake').checked = s.awake
+  $('direct').checked = s.direct
   show('manage', rest && s.setupDone)
   text('left', s.codesLeft + ' one-time codes left. Making new ones cancels the old ones.')
   for (const id of ['newCodes', 'change']) $(id).disabled = s.busy || s.viewing
@@ -190,6 +192,7 @@ $('signOut').onclick = () => { if (confirm('Sign this PC out of Tailscale? The l
 $('done').onclick = () => run('done')
 $('startup').onchange = () => run('startup', $('startup').checked ? 'on' : 'off')
 $('awake').onchange = () => run('awake', $('awake').checked ? 'on' : 'off')
+$('direct').onchange = () => run('direct', $('direct').checked ? 'on' : 'off')
 $('newCodes').onclick = () => { if (confirm('Make 20 new codes? The old ones stop working.')) run('codes') }
 $('change').onclick = () => { changing = true; draw(state) }
 $('logout').onclick = () => run('logout')

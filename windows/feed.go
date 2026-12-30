@@ -15,9 +15,10 @@ import (
 
 // source takes pictures of the screen. It is used on one thread only.
 type source interface {
-	// next returns the screen, at most `longest` pixels on its longer side, or nil if nothing changed.
+	// next returns the screen, at most `longest` pixels on its longer side. If nothing changed, it waits up
+	// to `wait` for that and then returns nil.
 	// problem says why there is no picture: "locked", "secure" or "capture".
-	next(longest int) (picture *win.Picture, problem string)
+	next(longest int, wait time.Duration) (picture *win.Picture, problem string)
 	close()
 }
 
@@ -27,7 +28,7 @@ const (
 	// Bytes on their way to the phone before waiting. This keeps the delay short on slow links.
 	maxBytesAhead = 100_000
 	maxParts      = 6
-	pictureEvery  = 50 * time.Millisecond
+	pictureEvery  = 40 * time.Millisecond
 )
 
 // feed turns screen pictures into small updates for one viewer: only the parts that changed, first
@@ -36,9 +37,11 @@ const (
 // Update format, big-endian: screen width u16, height u16, part count u8,
 // then for each part: x u16, y u16, width u16, height u16, byte count u32, JPEG bytes.
 type feed struct {
-	newSource func() source
-	mu        sync.Mutex
-	viewer    *viewer
+	newSource  func() source
+	newEncoder func(width, height, bitrate int) (encoder, error)
+	newDirect  func(onEvent func(kind byte, content []byte)) *directVideo
+	mu         sync.Mutex
+	viewer     *viewer
 }
 
 type viewer struct {
@@ -52,10 +55,18 @@ type viewer struct {
 	width    int
 	restart  bool
 	onTheWay []int // sizes of updates the phone has not drawn yet
+	direct   *directVideo
+	isDirect bool // the browser is connected and gets video instead of pictures
+	wantsKey bool
+	bitrate  int
+	small    bool
+	resized  time.Time
+	event    func(kind byte, content []byte)
 
 	// Used only by the viewer's own goroutine:
 	latest, shown *win.Picture
 	soft          map[int]time.Time // tiles sent at lower quality, and when each last changed
+	video         video
 }
 
 func (f *feed) view(id, width int, update func([]byte), problem func(string)) {
@@ -63,9 +74,11 @@ func (f *feed) view(id, width int, update func([]byte), problem func(string)) {
 	defer f.mu.Unlock()
 	if v := f.viewer; v != nil {
 		if v.id == id {
-			v.width, v.restart, v.onTheWay = width, true, nil
+			v.width, v.onTheWay = width, nil
+			v.restart = v.restart || !v.isDirect
 			return
 		}
+		v.endDirect()
 		close(v.stop)
 	}
 	v := &viewer{id: id, width: width, update: update, problem: problem, restart: true,
@@ -92,6 +105,7 @@ func (f *feed) leave(id int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if v := f.viewer; v != nil && v.id == id {
+		v.endDirect()
 		close(v.stop)
 		f.viewer = nil
 	}
@@ -115,46 +129,88 @@ func (f *feed) run(v *viewer) {
 	defer runtime.UnlockOSThread()
 	from := f.newSource()
 	defer from.close()
-	tick := time.NewTicker(pictureEvery)
-	defer tick.Stop()
+	v.video.start = f.newEncoder
+	defer v.video.close()
 	told, toldAt := "", time.Time{}
+	var lastPicture time.Time
 	for {
-		select {
-		case <-v.stop:
-			return
-		case <-tick.C:
-		case <-v.wake:
-		}
 		f.mu.Lock()
-		width := v.width
-		if v.restart {
-			v.restart = false
-			v.latest, v.shown, v.soft, told = nil, nil, map[int]time.Time{}, ""
-			f.mu.Unlock()
-			from.close() // forget the last picture, so the next one is complete
-		} else {
-			f.mu.Unlock()
+		restart, width, direct := v.restart, v.width, v.direct
+		if !v.isDirect {
+			direct = nil
 		}
-		if !f.canSend(v) {
+		v.restart = false
+		f.mu.Unlock()
+		if restart {
+			v.latest, v.shown, v.soft, told = nil, nil, map[int]time.Time{}, ""
+			v.video.close()
+			from.close() // forget the last picture, so the next one is complete
+		}
+		if direct == nil && !f.canSend(v) {
+			if v.pause(pictureEvery) {
+				return
+			}
 			continue
 		}
-		picture, problem := from.next(width)
+		every := pictureEvery
+		if direct != nil {
+			every, width = videoEvery, f.videoWidth(v)
+		}
+		if v.pause(every - time.Since(lastPicture)) {
+			return
+		}
+		picture, problem := from.next(width, 15*time.Millisecond)
 		if problem != "" {
+			if direct != nil {
+				// The page shows the reason only together with pictures. It tries direct video again later.
+				f.stopDirect(v.id)
+				v.event(0, nil)
+			}
 			// Repeated now and then, because the page's own messages can cover it.
 			if problem != told || time.Since(toldAt) > 5*time.Second {
 				told, toldAt = problem, time.Now()
 				v.problem(problem)
 			}
 			v.shown = nil // the first picture afterwards is complete and clears the message
+			if v.pause(250 * time.Millisecond) {
+				return
+			}
 			continue
 		}
 		if picture != nil {
-			told = ""
+			told, lastPicture = "", time.Now()
+		}
+		if direct != nil {
+			f.sendVideo(v, direct, picture)
+			continue
+		}
+		if picture != nil {
 			v.latest = picture
 		}
 		f.sendChanges(v)
 		f.sharpen(v)
 	}
+}
+
+// pause waits, but not longer than until something happens. It returns true when the viewer is gone.
+func (v *viewer) pause(wait time.Duration) bool {
+	if wait <= 0 {
+		select {
+		case <-v.stop:
+			return true
+		default:
+			return false
+		}
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-v.stop:
+		return true
+	case <-v.wake:
+	case <-timer.C:
+	}
+	return false
 }
 
 func (f *feed) sendChanges(v *viewer) {

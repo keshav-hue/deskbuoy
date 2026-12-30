@@ -21,7 +21,7 @@ type fakeSource struct {
 
 func (f *fakeSource) close() { *f = fakeSource{} }
 
-func (f *fakeSource) next(longest int) (*win.Picture, string) {
+func (f *fakeSource) next(longest int, wait time.Duration) (*win.Picture, string) {
 	width, height := win.Fit(fakeWidth, fakeHeight, longest)
 	if f.base == nil {
 		f.started, f.tick = time.Now(), -1
@@ -39,6 +39,7 @@ func (f *fakeSource) next(longest int) (*win.Picture, string) {
 	}
 	tick := int(time.Since(f.started) / (100 * time.Millisecond))
 	if tick == f.tick {
+		time.Sleep(wait)
 		return nil, ""
 	}
 	first := f.tick < 0
@@ -59,6 +60,18 @@ func fill(p *win.Picture, x, y, width, height, color int) {
 			p.Pixels[at], p.Pixels[at+1], p.Pixels[at+2] = byte(color), byte(color>>8), byte(color>>16)
 		}
 	}
+}
+
+// fakeEncoder makes something that begins like real H.264.
+type fakeEncoder struct{}
+
+func (fakeEncoder) SetBitrate(int) {}
+func (fakeEncoder) Close()         {}
+func (fakeEncoder) Encode(_ *win.Picture, _ int64, key bool) ([]byte, error) {
+	if key {
+		return []byte{0, 0, 0, 1, 0x67, 1, 2, 3}, nil
+	}
+	return []byte{0, 0, 0, 1, 0x41, 1, 2, 3}, nil
 }
 
 // fakeHands describes events in the log, in the same way as the Mac app.

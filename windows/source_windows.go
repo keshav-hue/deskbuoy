@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"time"
 
@@ -33,7 +34,7 @@ func (s *screenSource) close() {
 	*s = screenSource{painter: s.painter}
 }
 
-func (s *screenSource) next(longest int) (*win.Picture, string) {
+func (s *screenSource) next(longest int, wait time.Duration) (*win.Picture, string) {
 	if s.problem != "" || time.Since(s.checked) > 250*time.Millisecond {
 		s.checked, s.problem = time.Now(), ""
 		if win.Locked() {
@@ -46,7 +47,7 @@ func (s *screenSource) next(longest int) (*win.Picture, string) {
 		s.base = nil
 		return nil, s.problem
 	}
-	picture, err := s.grab()
+	picture, err := s.grab(wait)
 	if err != nil {
 		s.base = nil
 		// Around the lock screen the reason may only become clear a moment later.
@@ -78,7 +79,7 @@ func (s *screenSource) next(longest int) (*win.Picture, string) {
 }
 
 // grab returns nil if the screen did not change.
-func (s *screenSource) grab() (*win.Picture, error) {
+func (s *screenSource) grab(wait time.Duration) (*win.Picture, error) {
 	width, height := win.MainScreen()
 	if s.fast == nil && time.Now().After(s.retryAt) {
 		d, err := win.NewDuplication()
@@ -89,7 +90,7 @@ func (s *screenSource) grab() (*win.Picture, error) {
 		}
 	}
 	if s.fast != nil {
-		p, err := s.fast.Next(0)
+		p, err := s.fast.Next(int(wait / time.Millisecond))
 		switch {
 		case err == nil && p.Width == width && p.Height == height:
 			return p, nil
@@ -123,7 +124,14 @@ func (s *screenSource) grab() (*win.Picture, error) {
 	if s.slow == nil {
 		return nil, nil // the size just changed; the next one fits
 	}
-	return p, nil
+	// Unlike the fast way, this one does not say whether anything changed.
+	if s.base != nil && s.base.Width == p.Width && s.base.Height == p.Height && bytes.Equal(s.base.Pixels, p.Pixels) {
+		time.Sleep(wait)
+		return nil, nil
+	}
+	copied := *p
+	copied.Pixels = append([]byte(nil), p.Pixels...)
+	return &copied, nil
 }
 
 func (s *screenSource) dropFast(wait time.Duration) {

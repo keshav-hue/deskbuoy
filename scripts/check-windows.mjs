@@ -57,6 +57,65 @@ const cookie = (login.headers.get('set-cookie') || '').split(';')[0]
 ok('login works', login.status === 200 && cookie.startsWith('sa_local='), login.status)
 await sleep(5000) // let the window appear
 
+// Now a real browser: how long from moving the mouse until the change is visible, and are the colors right?
+const chrome = ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find(f => fs.existsSync(f))
+const probe = `(async () => {
+  const sleep = ms => new Promise(r => setTimeout(r, ms)), video = document.getElementById('video'), pictures = document.getElementById('screen')
+  const shown = () => video.hidden ? pictures : video
+  const small = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
+  small.canvas.width = small.canvas.height = 24
+  const look = (fx, fy) => { const e = shown(), w = e.videoWidth || e.width, h = e.videoHeight || e.height; small.drawImage(e, fx * w - 4, fy * h - 4, 24, 24, 0, 0, 24, 24); return small.getImageData(0, 0, 24, 24).data }
+  const point = (fx, fy) => { const r = shown().getBoundingClientRect(); document.getElementById('stage').dispatchEvent(new WheelEvent('wheel', { clientX: r.left + fx * r.width, clientY: r.top + fy * r.height, deltaY: 1, bubbles: true, cancelable: true })) }
+  const color = () => { const d = look(0.02, 0.88), c = [0, 0, 0]; for (let i = 0; i < d.length; i++) if (i % 4 < 3) c[i % 4] += d[i] / 576; return c.map(Math.round) }
+  const measure = async () => {
+    const times = []
+    for (let i = 0; i < 16; i++) {
+      point(0.62, 0.3); await sleep(700)
+      const before = look(0.62, 0.6), start = performance.now()
+      point(0.62, 0.6)
+      while (performance.now() - start < 2000) {
+        await new Promise(r => requestAnimationFrame(r))
+        const now = look(0.62, 0.6); let sum = 0; for (let k = 0; k < now.length; k++) sum += Math.abs(now[k] - before[k])
+        if (sum / now.length > 3) { times.push(performance.now() - start); break }
+      }
+    }
+    times.sort((a, b) => a - b)
+    return { seen: times.length, middle: Math.round(times[times.length >> 1]), slowest: Math.round(times[times.length - 1]) }
+  }
+  const out = { mode: video.hidden ? 'pictures' : 'direct', color: color(), size: (shown().videoWidth || shown().width) + ' x ' + (shown().videoHeight || shown().height), delay: await measure() }
+  if (!video.hidden) {
+    const count = () => video.getVideoPlaybackQuality().totalVideoFrames, first = count(), start = performance.now()
+    while (performance.now() - start < 3000) { point(0.3 + Math.random() / 3, 0.5); await sleep(15) }
+    out.rate = Math.round((count() - first) / 3)
+  }
+  out.status = document.getElementById('status').textContent
+  return JSON.stringify(out)
+})()`
+async function browse(code, direct) {
+  fs.writeFileSync(home + '/settings.json', JSON.stringify({ linkOn: true, setupDone: true, direct }))
+  const debug = 9300 + (direct ? 1 : 0), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chrome-'))
+  const c = spawn(chrome, ['--headless=new', '--no-first-run', '--disable-background-networking', `--user-data-dir=${dir}`, `--remote-debugging-port=${debug}`, '--window-size=1200,900', base], { stdio: 'ignore' })
+  try {
+    let target
+    await until(async () => { try { target = (await (await fetch(`http://127.0.0.1:${debug}/json`)).json()).find(t => t.type === 'page' && t.url.startsWith('http')); return target } catch { return false } }, 20000)
+    const cdp = new WebSocket(target.webSocketDebuggerUrl); await new Promise(r => { cdp.onopen = r })
+    let id = 0; const wait = {}
+    cdp.onmessage = m => { const d = JSON.parse(m.data); wait[d.id]?.(d.result?.result?.value ?? JSON.stringify(d.result || d.error)) }
+    const run = expression => new Promise(r => { wait[++id] = r; cdp.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, awaitPromise: true } })) })
+    await sleep(1000)
+    await run(`document.getElementById('password').value='${password}';document.getElementById('code').value='${code}';document.getElementById('submit').click()`)
+    await until(async () => await run(`!!document.getElementById('screen')`) === true)
+    if (direct) await until(async () => await run(`!document.getElementById('video').hidden`) === true, 12000)
+    await sleep(2500)
+    return JSON.parse(await run(probe))
+  } catch (e) { return { problem: String(e) } } finally { c.kill(); await sleep(1000) }
+}
+const viaPictures = await browse(codes[1], false), viaVideo = await browse(codes[2], true)
+console.log('pictures:', JSON.stringify(viaPictures)); console.log('direct:  ', JSON.stringify(viaVideo))
+ok('browser shows pictures', viaPictures.mode === 'pictures' && viaPictures.delay.seen > 12)
+ok('browser gets direct video', viaVideo.mode === 'direct' && viaVideo.delay.seen > 12)
+ok('colors are the same in both', !!viaVideo.color && viaVideo.color.every((c, i) => Math.abs(c - viaPictures.color[i]) < 12))
+
 const messages = [], updates = []
 const ws = new WebSocket(base.replace('http', 'ws') + '/ws', { headers: { Cookie: cookie, Origin: base } })
 ws.binaryType = 'arraybuffer'
@@ -90,6 +149,7 @@ if (process.env.CI) {
 }
 await fetch(base + '/logout', { method: 'POST', headers: { 'X-Deskbuoy': '1', Cookie: cookie } })
 ok('logout ends the view', await until(() => gone))
+
 ok('app still runs', !ended && programs() === 2, programs())
 app.kill()
 ok('helper ends with the app', await until(() => programs() === 0), programs())
