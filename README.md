@@ -28,9 +28,9 @@ other remote desktop apps no longer support.
 | **Safe login** | A password plus one-time codes on paper. No authenticator app needed | Yes | Yes |
 | **One app** | Tailscale is built in, and it starts when you sign in | Yes | Yes |
 | **Unlock from away** | Use the lock screen from your device | Yes | **No**, see [below](#windows-do-not-lock-it) |
-| **Sound** | Hear what the computer plays | Yes | Not yet |
-| **Clipboard and files** | Copy and paste text and exchange files, in both directions | Yes | Not yet |
-| **Several screens** | Switch between screens | Yes | Main screen only |
+| **Sound** | Hear what the computer plays | Yes | Yes |
+| **Clipboard and files** | Copy and paste text and exchange files, in both directions | Yes | Yes |
+| **Several screens** | Switch between screens. Not yet tried with a real second screen, so please report how it goes | Yes | Yes |
 
 > **Early version.** It has been tried on few devices so far, the oldest with iOS 12. The Windows version is new. Please
 > [report](../../issues/new/choose) what works and what does not.
@@ -101,13 +101,14 @@ With a mouse and keyboard, click and type as usual. With touch:
 
 | Button | What it does |
 |---|---|
-| **Keys** | Opens the keyboard, ⌘ ⇧ ⌥ ⌃ (on Windows Ctrl, ⇧, Alt and the Windows key), esc, tab, arrows, **Lock**, and on a Mac **Clipboard** and **Files**. Swipe the row for more |
-| **Clipboard** | **Get from Mac** fetches the Mac's text. **Paste on Mac** pastes yours |
-| **Files** | **Send to Mac** saves to Downloads > Deskbuoy. **Get from Mac** opens a window on the Mac's screen, where you choose the file. Up to 500 MB each. Switch files on in the Deskbuoy window first |
-| **Sound** | Plays the Mac's sound. Needs a direct connection |
+| **Keys** | Opens the keyboard, ⌘ ⇧ ⌥ ⌃ (on Windows Ctrl, ⇧, Alt and the Windows key), esc, tab and arrows. Swipe the row for more |
+| **Clipboard** | **Get from Mac** (or PC) fetches the computer's text. **Paste on Mac** (or PC) pastes yours |
+| **Files** | **Send to Mac** (or PC) saves to Downloads > Deskbuoy. **Get from Mac** (or PC) opens a window on the computer's screen, where you choose the file. Up to 500 MB each. The button appears once files are switched on in the Deskbuoy window |
+| **Sound** | Plays the computer's sound. Needs a direct connection |
 | **Full screen** | Hides the address bar |
-| **Screen 1** | Shows the next screen, if the Mac has several |
+| **Screen 1** | Shows the next screen, if the computer has several |
 | **Sharper** | More detail, more data |
+| **Lock** | Locks the computer. On Windows, read [this](#windows-do-not-lock-it) first |
 
 **No full screen on your iPhone?** Safari on many iPhones does not offer it to web pages. Open **Share**, choose **Add to Home
 Screen** and start Deskbuoy from there. It then has no address bar.
@@ -115,7 +116,7 @@ Screen** and start Deskbuoy from there. It then has no address bar.
 The top line shows how you are connected and the network delay. **Direct** is live video. **Relay** means the networks
 block a direct connection, so the screen arrives as pictures through Tailscale. Deskbuoy switches by itself.
 
-Hold the phone upright to type. **On a Mac, tap Lock Mac before you log out:** logging out of the page does not lock the Mac.
+Hold the phone upright to type. **On a Mac, tap Lock before you log out:** logging out of the page does not lock the Mac.
 
 ### Windows: do not lock it
 
@@ -153,11 +154,11 @@ Deskbuoy puts a login page for your computer on the public internet. Please unde
   PC: they are refused while a device is viewing, and viewers see the Deskbuoy window as a black box.
 - The connection is encrypted between the phone and your computer. Tailscale passes it on without being able to read it.
 - The public address contains the device name you choose, and appears in public certificate lists.
-- Clipboard text is sent only when you press a button on the page, never by itself. The Mac's clipboard cannot be read
-  while the Mac is locked.
-- File transfer is off until you switch it on in the Deskbuoy window, and does not work while the Mac is locked. Received
-  files never replace others and are marked as downloads, so macOS warns before opening a program. A file leaves the
-  Mac only after someone chooses it in a window on the Mac's screen. Its link works for 10 minutes, or until logout.
+- Clipboard text is sent only when you press a button on the page, never by itself. The clipboard cannot be read
+  while the computer is locked.
+- File transfer is off until you switch it on in the Deskbuoy window, and does not work while the computer is locked.
+  Received files never replace others and are marked as downloads, so the system warns before opening a program. A file
+  leaves the computer only after someone chooses it in a window on its screen. Its link works for 10 minutes, or until logout.
 - For direct video, your computer and your device ask an address server (Cloudflare STUN) for their internet address and tell
   it to each other. The server never gets the picture, which is encrypted between your two devices. You can switch
   direct video off in the Deskbuoy window.
@@ -176,8 +177,8 @@ To report a security problem, see [SECURITY.md](SECURITY.md).
 | On the viewing device | Any browser | Browser on a computer, app on a phone | App, web version in preview | Browser | Another Mac |
 | Away from home | Yes, nothing to set up there | Yes | Yes | The device needs Tailscale or a VPN | See Apple's page |
 | License | MIT, open source | See its page | AGPL-3.0, open source | AGPL-3.0, open source | Part of macOS |
-| Copy and paste | Text, Mac only | See its page | Yes | Yes | See Apple's page |
-| Files | Mac only, up to 500 MB each | See its page | Yes | Yes | See Apple's page |
+| Copy and paste | Text | See its page | Yes | Yes | See Apple's page |
+| Files | Yes, up to 500 MB each | See its page | Yes | Yes | See Apple's page |
 | Can control | Mac, Windows | Mac, Windows, Linux | Mac, Windows, Linux and more | Mac, Windows, Linux | Only Macs |
 
 Taken from each project's own pages in December 2026. **Choose another one** if you want to
@@ -192,7 +193,7 @@ live video, control:       Browser ◄══ WebRTC, straight between the two �
 
 - Live video is H.264, encoded by the Mac's hardware or by the encoder in Windows, at about 30 pictures a second. Its quality follows the connection.
 - The page is written in ES5 JavaScript, so iOS 12 can read it.
-- Sound is Opus, encoded by macOS.
+- Sound is Opus, encoded by macOS or, on Windows, by [Pion](https://github.com/pion/opus).
 - Without a direct connection, only changed parts of the screen are sent, as JPEG images over a WebSocket: first
   quickly, then sharper. A still screen sends no pictures.
 - At most three updates are on their way at once, so a slow connection does not build up a long delay.

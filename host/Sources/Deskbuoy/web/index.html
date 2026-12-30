@@ -17,14 +17,18 @@
   #page { position: fixed; top: 0; right: 0; bottom: 0; left: 0; display: flex; flex-direction: column; }
   .bar { display: flex; align-items: center; padding: 4px 6px; }
   #keys { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-  #bar { flex-wrap: wrap; }
-  /* Moves to a line of its own on narrow phones. */
-  #status { flex: 1 1 190px; min-width: 0; padding: 4px 2px; }
-  /* Phone held sideways: one row that can be swiped, so the picture gets the room. */
-  @media (max-height: 450px) {
-    #bar { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; padding: 2px 6px; }
-    #status { flex: 0 0 auto; max-width: 45%; }
-    button { padding: 5px 9px; }
+  /* One row that can be swiped if it does not fit, so the picture gets the room. */
+  #bar { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  #status { flex: 1 0 auto; max-width: 45%; padding: 4px 2px; }
+  /* Phone held upright, where there is room to spare: the status, then two rows of buttons. */
+  @media (orientation: portrait) and (max-width: 600px) {
+    #bar { flex-wrap: wrap; padding: 2px 2px 4px; }
+    #status { flex: 1 1 100%; max-width: none; padding: 3px 6px; }
+    #bar button { flex: 1 1 auto; margin: 2px; padding: 8px 5px; font-size: 13px; }
+  }
+  @media (max-height: 450px) and (orientation: landscape) {
+    #bar { padding: 2px 6px; }
+    #bar button { padding: 5px 9px; }
   }
   #status.bad { color: #ffb4a8; }
   button { flex: none; font: inherit; padding: 8px 10px; margin-left: 6px; color: #eee; background: #3a3a3a; border: 1px solid #5a5a5a; border-radius: 6px; }
@@ -49,10 +53,13 @@
     <span id="status">Starting…</span>
     <button id="again" type="button" hidden>View here</button>
     <button id="keyboard" type="button">Keys</button>
+    <button id="clipboard" type="button">Clipboard</button>
+    <button id="fileopen" type="button" hidden>Files</button>
     <button id="sound" type="button" hidden>Sound</button>
     <button id="next" type="button" hidden>Screen 1</button>
     <button id="full" type="button">Full screen</button>
     <button id="mode" type="button">Sharper</button>
+    <button id="lock" type="button">Lock</button>
     <button id="logout" type="button">Log out</button>
   </div>
   <div id="keys" class="bar" hidden>
@@ -68,9 +75,6 @@
     <button type="button" data-key="down">↓</button>
     <button type="button" data-key="delete">⌫</button>
     <button type="button" data-key="return">return</button>
-    <button type="button" id="clipboard">Clipboard</button>
-    <button type="button" id="fileopen" hidden>Files</button>
-    <button type="button" id="lock">Lock Mac</button>
   </div>
   <div id="clip" hidden>
     <textarea id="cliptext" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Clipboard text" placeholder="Paste or type here, or get the text from the Mac"></textarea>
@@ -760,7 +764,12 @@
   document.addEventListener('fullscreenchange', showFull);
   document.addEventListener('webkitfullscreenchange', showFull);
 
-  function layout() { place(); }
+  // The buttons of open panels are lit.
+  function layout() {
+    byId('clipboard').className = byId('clip').hidden ? '' : 'on';
+    byId('fileopen').className = byId('files').hidden ? '' : 'on';
+    place();
+  }
   window.addEventListener('resize', layout);
   window.addEventListener('orientationchange', function () { setTimeout(layout, 300); });
   layout();
