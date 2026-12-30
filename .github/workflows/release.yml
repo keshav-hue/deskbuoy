@@ -10,8 +10,8 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: link/go.mod
           cache-dependency-path: link/go.sum
@@ -22,6 +22,9 @@ jobs:
       - run: go test ./...
         working-directory: link
       - run: scripts/package.sh
+        env:
+          DESKBUOY_SIGN_P12: ${{ secrets.DESKBUOY_SIGN_P12 }}
+          DESKBUOY_SIGN_PASSWORD: ${{ secrets.DESKBUOY_SIGN_PASSWORD }}
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}

@@ -1,15 +1,31 @@
 import Foundation
 
 /// Choices that must survive a restart. None of them are secret.
-struct Settings: Codable, Equatable {
+struct Settings: Codable {
     var linkOn = false
     var name = "my-desk"
     var setupDone = false
     var signedIn = false
     /// Identifies the installed build, to notice updates.
     var build = ""
+    /// Who signed it. macOS keeps permissions as long as this stays the same.
+    var signer = ""
     /// Set just before the app restarts itself, so the window comes back.
     var openWindow = false
+
+    init() {}
+
+    /// Missing values keep their defaults, so settings saved by another version still work.
+    init(from decoder: Decoder) throws {
+        let saved = try decoder.container(keyedBy: CodingKeys.self)
+        linkOn = try saved.decodeIfPresent(Bool.self, forKey: .linkOn) ?? linkOn
+        name = try saved.decodeIfPresent(String.self, forKey: .name) ?? name
+        setupDone = try saved.decodeIfPresent(Bool.self, forKey: .setupDone) ?? setupDone
+        signedIn = try saved.decodeIfPresent(Bool.self, forKey: .signedIn) ?? signedIn
+        openWindow = try saved.decodeIfPresent(Bool.self, forKey: .openWindow) ?? openWindow
+        build = try saved.decodeIfPresent(String.self, forKey: .build) ?? build
+        signer = try saved.decodeIfPresent(String.self, forKey: .signer) ?? signer
+    }
 
     private static var file: URL { AuthStore.folder.appendingPathComponent("settings.json") }
 

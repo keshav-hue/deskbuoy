@@ -30,13 +30,15 @@ ok "starts at login" 'plutil -lint -s "$HOME/Library/LaunchAgents/$id.plist"'
 ok "nothing is reachable before a password exists" '! curl -s -m 1 http://127.0.0.1:8799/ >/dev/null && [[ -z $(link) ]]'
 
 expect -c 'spawn '$bin' setup; expect "Password: "; send "check app password\r"; expect "again: "; send "check app password\r"; expect eof' >/dev/null
-echo '{"linkOn":true,"name":"my-desk","setupDone":true,"signedIn":true,"build":"","openWindow":false}' > "$work/data/settings.json"
+echo '{"linkOn":true,"name":"my-desk","setupDone":true,"signedIn":true}' > "$work/data/settings.json"
 start; sleep 1   # with its window open, which once kept it from coming back
 kill -9 $(pid); SECONDS=0
 ok "comes back after a crash and serves the login page" up
 echo "     back after $SECONDS seconds"
 for i in {1..20}; do [[ -n $(link) ]] && break; sleep 0.25; done
-ok "link helper runs" '[[ -n $(link) ]]'
+ok "link helper runs, and settings from an older version are understood" '[[ -n $(link) ]]'
+ok "signed with a lasting certificate" 'codesign -d -r- "$work/Deskbuoy.app" 2>/dev/null | grep -q "certificate leaf"'
+ok "has an icon" '[[ -s $work/Deskbuoy.app/Contents/Resources/Deskbuoy.icns ]]'
 app1=$(pid) link1=$(link)
 kill -9 $link1; sleep 3.5
 ok "link helper is started again" '[[ -n $(link) && $(link) != $link1 ]]'

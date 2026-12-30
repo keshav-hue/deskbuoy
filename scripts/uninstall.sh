@@ -9,4 +9,6 @@ for app in "$HOME/Applications/Deskbuoy.app" /Applications/Deskbuoy.app; do
 done
 echo "To forget the login and the Tailscale device key too, delete this folder:"
 echo "  $HOME/Library/Application Support/Deskbuoy"
+echo "And, if you built it yourself, its signing certificate:"
+echo "  $HOME/Library/Application Support/Deskbuoy Signing"
 echo "Then remove the device at https://login.tailscale.com/admin/machines"

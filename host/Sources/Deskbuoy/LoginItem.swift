@@ -26,15 +26,15 @@ enum LoginItem {
         Settings.change { $0.openWindow = true }
         let wanted = plist()
         let running = launchctl("print", "\(domain)/\(label)")
-        let old = Settings.load().build, new = build()
-        if old != new {
-            // macOS ties permissions to one exact build. Clear old ones, or they look on but do nothing.
-            if !old.isEmpty {
-                for service in ["ScreenCapture", "Accessibility", "PostEvent"] { run("/usr/bin/tccutil", ["reset", service, label]) }
-            }
-            Settings.change { $0.build = new }
+        let old = Settings.load(), new = identity()
+        if !old.build.isEmpty, old.signer != new.signer {
+            // Permissions belong to the old signer. Clear them, or they look on but do nothing.
+            for service in ["ScreenCapture", "Accessibility", "PostEvent"] { run("/usr/bin/tccutil", ["reset", service, label]) }
         }
-        if running, old == new, NSDictionary(contentsOf: file) == wanted as NSDictionary {
+        if old.build != new.build || old.signer != new.signer {
+            Settings.change { ($0.build, $0.signer) = (new.build, new.signer) }
+        }
+        if running, old.build == new.build, NSDictionary(contentsOf: file) == wanted as NSDictionary {
             // Show the window of the copy that is already running, or start it if it is not.
             DistributedNotificationCenter.default().postNotificationName(openWindow, object: nil, userInfo: nil, deliverImmediately: true)
             launchctl("kickstart", "\(domain)/\(label)")
@@ -84,13 +84,16 @@ enum LoginItem {
         ]
     }
 
-    private static func build() -> String {
-        var code: SecCode?, file: SecStaticCode?, info: CFDictionary?
+    /// The exact build, and the rule macOS uses to recognise the app when it has granted permissions.
+    private static func identity() -> (build: String, signer: String) {
+        var code: SecCode?, file: SecStaticCode?, info: CFDictionary?, rule: SecRequirement?, text: CFString?
         guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
               SecCodeCopyStaticCode(code, [], &file) == errSecSuccess, let file,
               SecCodeCopySigningInformation(file, [], &info) == errSecSuccess,
-              let hash = (info as? [String: Any])?[kSecCodeInfoUnique as String] as? Data else { return "unknown" }
-        return hash.map { String(format: "%02x", $0) }.joined()
+              let hash = (info as? [String: Any])?[kSecCodeInfoUnique as String] as? Data,
+              SecCodeCopyDesignatedRequirement(file, [], &rule) == errSecSuccess, let rule,
+              SecRequirementCopyString(rule, [], &text) == errSecSuccess, let text else { return ("unknown", "unknown") }
+        return (hash.map { String(format: "%02x", $0) }.joined(), text as String)
     }
 
     @discardableResult private static func launchctl(_ arguments: String...) -> Bool { run("/bin/launchctl", arguments) }

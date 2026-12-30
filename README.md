@@ -1,9 +1,11 @@
+<img src="docs/icon.png" width="96" alt="">
+
 # Deskbuoy
 
-**See and control your Mac from an old phone's web browser. Nothing to install on the phone.**
+**See and control your Mac from any device with a web browser. Nothing to install on the other device.**
 
-Most remote desktop apps no longer support old phones. Deskbuoy was made for an iPhone 5s stuck on iOS 12, to
-reach a Mac at home in an emergency. It is one free Mac app with a simple web page that old browsers can still open.
+Use a phone, a tablet, another computer or a borrowed device. Deskbuoy is one free Mac app with a simple web page,
+made so that even old phones that other remote desktop apps no longer support can open it.
 
 <img src="docs/window.png" width="440" alt="The Deskbuoy window with a QR code, the link, one-time codes and password settings">
 
@@ -13,14 +15,15 @@ reach a Mac at home in an emergency. It is one free Mac app with a simple web pa
 - **Tailscale is built in.** You sign in once in your browser
 - **Starts at login and recovers from crashes**
 
-> **Early version.** Tested on one Mac (Apple Silicon, macOS 27.3) with one phone (iPhone 5s, iOS 12.5.8, Safari).
-> Other phones and browsers may work. Please [report](../../issues) what you find.
+> **Early version.** The page needs only a browser with JavaScript and WebSockets, and has controls for touch, mouse
+> and keyboard. So far it has been tried on few devices, the oldest with iOS 12. Please [report](../../issues)
+> what works and what does not.
 
 ## What you need
 
 - A Mac with Apple Silicon and macOS 14 or later
 - A free [Tailscale](https://tailscale.com) account, which you can create during setup
-- A phone, or any device, with a web browser
+- Any device with a web browser
 
 ## Install
 
@@ -51,9 +54,11 @@ Deskbuoy guides you through it:
 2. **Sign in to Tailscale** in your browser and allow public links (Funnel).
 3. **Allow two macOS permissions:** Screen & System Audio Recording, and System & App Protection Override
    (called Accessibility before macOS 27).
-4. **Scan the QR code** with your phone and log in.
+4. **Scan the QR code** or open the link on your other device, and log in.
 
-## Using it on the phone
+## Using it
+
+With a mouse and keyboard, click and type as usual. With touch:
 
 | Do this | What happens |
 |---|---|
@@ -111,7 +116,7 @@ Phone browser ──HTTPS──► Tailscale Funnel ──► DeskbuoyLink ─�
 - Only changed parts of the screen are sent, as JPEG images over a WebSocket: first quickly, then sharper.
   A still screen sends no pictures.
 - At most three updates are on their way at once, so a slow connection does not build up a long delay.
-  On the iPhone 5s over mobile data, tests reached about 4 to 6 full pictures a second.
+  Over mobile data, tests on an old phone reached about 4 to 6 full pictures a second.
 
 | Folder | Contents |
 |---|---|
@@ -122,8 +127,14 @@ Phone browser ──HTTPS──► Tailscale Funnel ──► DeskbuoyLink ─�
 ## Updating and removing
 
 **Update:** run `git pull` and `scripts/install.sh`, or choose **Quit and Stop** in the menu and replace the app with the
-new download. macOS then needs both permissions again. The built-in Tailscale only gets security fixes when
+new download. Permissions are kept, see below. The built-in Tailscale only gets security fixes when
 Deskbuoy is updated, so check for new versions now and then.
+
+**Permissions after an update:** macOS keeps them as long as Deskbuoy is signed with the same certificate. If you build
+it yourself, `install.sh` makes a certificate on your Mac the first time and keeps it in
+`~/Library/Application Support/Deskbuoy Signing`. Do not share that folder: a program signed with it could use
+Deskbuoy's permissions. Downloads are signed with this project's own certificate. You are asked again if you delete
+that folder, or switch between building and downloading. Neither is an Apple certificate, so the first-open warning stays.
 
 **Remove:** run `scripts/uninstall.sh`, or choose **Quit and Stop** and delete the app. Your login and the Tailscale device key stay in
 `~/Library/Application Support/Deskbuoy` until you delete that folder.

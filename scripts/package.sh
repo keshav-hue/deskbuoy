@@ -20,16 +20,19 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/web"
 cp "$root/host/.build/release/Deskbuoy" "$root/host/.build/DeskbuoyLink" "$app/Contents/MacOS/"
 strip -Sx "$app/Contents/MacOS/Deskbuoy"   # drops debug details such as folder names of this Mac
 cp "$root/host/Sources/Deskbuoy/web/"*.html "$app/Contents/Resources/web/"
+cp "$root/assets/Deskbuoy.icns" "$app/Contents/Resources/"
 for file in LICENSE THIRD_PARTY_LICENSES; do [[ -f $root/$file ]] && cp "$root/$file" "$app/Contents/Resources/"; done
 
 info=$app/Contents/Info.plist
 plutil -create xml1 "$info"
-for pair in CFBundleIdentifier=$id CFBundleName=Deskbuoy CFBundleExecutable=Deskbuoy CFBundlePackageType=APPL \
+for pair in CFBundleIdentifier=$id CFBundleName=Deskbuoy CFBundleExecutable=Deskbuoy CFBundlePackageType=APPL CFBundleIconFile=Deskbuoy \
   CFBundleShortVersionString=$(<"$root/VERSION") CFBundleVersion=$(<"$root/VERSION") LSMinimumSystemVersion=14.0; do
   plutil -insert "${pair%%=*}" -string "${pair#*=}" "$info"
 done
 plutil -insert LSUIElement -bool true "$info"
-codesign --force --sign - --identifier "$id.link" "$app/Contents/MacOS/DeskbuoyLink" 2>/dev/null
-codesign --force --sign - "$app" 2>/dev/null
+signer=("${(@f)$("$root/scripts/signing.sh")}")
+sign() { codesign --force --timestamp=none --keychain "$signer[1]" --sign "$signer[2]" "$@" 2>/dev/null; }
+sign --identifier "$id.link" "$app/Contents/MacOS/DeskbuoyLink"
+sign "$app"
 codesign --verify --strict --deep "$app"
 echo "Built $app"

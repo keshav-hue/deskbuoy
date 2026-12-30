@@ -212,21 +212,43 @@ struct MainView: View {
 struct CodesView: View {
     let codes: [String]
     let done: () -> Void
+    @StateObject private var copied = CopyNote()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Your one-time codes").font(.headline)
-            Text("Write these down or print them now. They cannot be shown again. Each works for one login, and any older codes no longer work.")
+            Text("Write these down, print them or copy them into a password manager now. They cannot be shown again. Each works for one login, and any older codes no longer work.")
                 .fixedSize(horizontal: false, vertical: true)
             CodeList(codes: codes)
             HStack {
                 Button("Print…") { Printer.printCodes(codes) }
+                Button(copied.shown ? "Copied" : "Copy All") { copied.copy(codes) }
                 Spacer()
                 Button("I Have Saved Them", action: done)
             }
         }
         .padding(18)
         .frame(width: 400)
+    }
+}
+
+/// Copies the codes, and says so for a moment.
+final class CopyNote: ObservableObject {
+    @Published var shown = false
+
+    static func text(_ codes: [String]) -> String {
+        "Deskbuoy one-time codes\n"
+            + codes.enumerated().map { "\($0.offset + 1). \(AuthStore.display($0.element))" }.joined(separator: "\n") + "\n"
+    }
+
+    func copy(_ codes: [String]) {
+        let board = NSPasteboard.general
+        board.clearContents()
+        board.setString(Self.text(codes), forType: .string)
+        // Asks clipboard history apps not to keep them.
+        board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+        shown = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.shown = false }
     }
 }
 
