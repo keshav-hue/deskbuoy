@@ -50,7 +50,14 @@ type mapped struct {
 	Row, Depth uint32
 }
 
-// NewDuplication opens the first screen that a graphics card in this PC shows.
+type outputDesc struct {
+	Name                     [32]uint16
+	Left, Top, Right, Bottom int32
+	Attached, Rotation       int32
+	Monitor                  uintptr
+}
+
+// NewDuplication opens the main screen.
 func NewDuplication() (*Duplication, error) {
 	if err := createDevice.Find(); err != nil {
 		return nil, err
@@ -68,8 +75,18 @@ func NewDuplication() (*Duplication, error) {
 		if check("", factory.call(7, uintptr(i), uintptr(unsafe.Pointer(&adapter)))) != nil {
 			break
 		}
-		var output *object
-		if check("", adapter.call(7, 0, uintptr(unsafe.Pointer(&output)))) == nil {
+		for j := 0; j < 8; j++ {
+			var output *object
+			if check("", adapter.call(7, uintptr(j), uintptr(unsafe.Pointer(&output)))) != nil {
+				break
+			}
+			var desc outputDesc
+			output.call(7, uintptr(unsafe.Pointer(&desc)))
+			// The main screen is the one that starts at 0, 0.
+			if desc.Attached == 0 || desc.Left != 0 || desc.Top != 0 {
+				output.release()
+				continue
+			}
 			d, err := duplicate(adapter, output)
 			output.release()
 			if err == nil {

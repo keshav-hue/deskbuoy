@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Deskbuoy">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="icon" href="/icon.png">
+<title>Mac screen</title>
+<style>
+  html, body { height: 100%; overflow: hidden; }
+  body { margin: 0; font: 14px/1.3 -apple-system, sans-serif; background: #1b1b1b; color: #eee; }
+  #page { position: fixed; top: 0; right: 0; bottom: 0; left: 0; display: flex; flex-direction: column; }
+  .bar { display: flex; align-items: center; padding: 4px 6px; }
+  #keys { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  #bar { flex-wrap: wrap; }
+  /* Moves to a line of its own on narrow phones. */
+  #status { flex: 1 1 190px; min-width: 0; padding: 4px 2px; }
+  /* Phone held sideways: one row that can be swiped, so the picture gets the room. */
+  @media (max-height: 450px) {
+    #bar { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; padding: 2px 6px; }
+    #status { flex: 0 0 auto; max-width: 45%; }
+    button { padding: 5px 9px; }
+  }
+  #status.bad { color: #ffb4a8; }
+  button { flex: none; font: inherit; padding: 8px 10px; margin-left: 6px; color: #eee; background: #3a3a3a; border: 1px solid #5a5a5a; border-radius: 6px; }
+  button.on { background: #2f6fa8; border-color: #6aa5d8; }
+  [hidden] { display: none !important; }
+  #stage { position: relative; flex: 1; overflow: hidden; background: #000; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  canvas, video { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+  #clip, #files { padding: 8px; background: #262626; }
+  #clip textarea { box-sizing: border-box; width: 100%; height: 84px; padding: 8px; font: 16px/1.3 -apple-system, sans-serif; color: #eee; background: #111; border: 1px solid #5a5a5a; border-radius: 6px; }
+  #clip .bar, #files .bar { flex-wrap: wrap; padding: 4px 0 0; }
+  #clip button, #files button { margin: 4px 6px 0 0; }
+  #files a { color: #8cc4f5; }
+  #files p { margin: 6px 0 0; }
+  #mark { position: absolute; width: 36px; height: 36px; margin: -20px 0 0 -20px; border: 2px solid #ff9c40; border-radius: 50%; opacity: 0; pointer-events: none; }
+  #typing { position: fixed; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; font-size: 16px; }
+</style>
+</head>
+<body>
+<input id="typing" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+<div id="page">
+  <div id="bar" class="bar">
+    <span id="status">Starting…</span>
+    <button id="again" type="button" hidden>View here</button>
+    <button id="keyboard" type="button">Keys</button>
+    <button id="sound" type="button" hidden>Sound</button>
+    <button id="next" type="button" hidden>Screen 1</button>
+    <button id="full" type="button">Full screen</button>
+    <button id="mode" type="button">Sharper</button>
+    <button id="logout" type="button">Log out</button>
+  </div>
+  <div id="keys" class="bar" hidden>
+    <button type="button" data-mod="c">⌘</button>
+    <button type="button" data-mod="s">⇧</button>
+    <button type="button" data-mod="o">⌥</button>
+    <button type="button" data-mod="t">⌃</button>
+    <button type="button" data-key="esc">esc</button>
+    <button type="button" data-key="tab">tab</button>
+    <button type="button" data-key="left">←</button>
+    <button type="button" data-key="right">→</button>
+    <button type="button" data-key="up">↑</button>
+    <button type="button" data-key="down">↓</button>
+    <button type="button" data-key="delete">⌫</button>
+    <button type="button" data-key="return">return</button>
+    <button type="button" id="clipboard">Clipboard</button>
+    <button type="button" id="fileopen" hidden>Files</button>
+    <button type="button" id="lock">Lock Mac</button>
+  </div>
+  <div id="clip" hidden>
+    <textarea id="cliptext" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Clipboard text" placeholder="Paste or type here, or get the text from the Mac"></textarea>
+    <div class="bar">
+      <button type="button" id="clipget">Get from Mac</button>
+      <button type="button" id="clipcopy">Copy here</button>
+      <button type="button" id="clippaste">Paste on Mac</button>
+      <button type="button" id="clipclose">Close</button>
+    </div>
+  </div>
+  <div id="files" hidden>
+    <input type="file" id="fileinput" aria-label="File to send to the Mac">
+    <div class="bar">
+      <button type="button" id="filesend">Send to Mac</button>
+      <button type="button" id="filepick">Get from Mac</button>
+      <button type="button" id="fileclose">Close</button>
+    </div>
+    <p id="filenote"></p>
+  </div>
+  <div id="stage"><canvas id="screen" width="1024" height="640"></canvas><video id="video" muted autoplay playsinline hidden></video><audio id="audio"></audio><div id="mark"></div></div>
+</div>
+<script>
+// Keep this file to ES5: iOS 12 Safari cannot parse newer JavaScript.
+(function () {
+  'use strict';
+  var ws = null, retryTimer = null, retryDelay = 500, stopped = false;
+  var mode = 'fast', updates = [], drawing = false, pingMs = 0, received = 0, problem = '', viewOnly = false, noticeUntil = 0;
+  var screen = 0;
+  var canvas = byId('screen'), ctx = canvas.getContext('2d');
+  // The computer being controlled. The Windows app changes this, see windows/page.go.
+  var SYSTEM = 'mac';
+  var PROBLEMS = {
+    locked: 'The Mac is locked. Someone has to unlock it there.',
+    secure: 'The Mac is asking for an administrator. Someone has to answer there.',
+    permission: 'The Mac has not allowed screen recording yet.',
+    capture: 'The Mac cannot show its screen right now. Trying again…'
+  };
+
+  function byId(id) { return document.getElementById(id); }
+  function status(text, bad) { byId('status').textContent = text; byId('status').className = bad ? 'bad' : ''; }
+  function notice(text, bad) { noticeUntil = Date.now() + 5000; status(text, bad); }
+  function send(text) { if (ws && ws.readyState === 1) { ws.send(text); } }
+  // Mouse and keyboard messages take the direct connection when there is one.
+  function control(text) { if (direct && channel && channel.readyState === 'open') { channel.send(text); } else { send(text); } }
+
+  window.onerror = function (message) { status('Page error: ' + message, true); };
+
+  function connect() {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+    if (stopped || (ws && ws.readyState < 2)) { return; }
+    var socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+    var giveUp = setTimeout(function () { socket.close(); lost(socket); }, 10000);
+    ws = socket;
+    socket.binaryType = 'arraybuffer';
+    socket.lastHeard = Date.now();
+    status('Connecting…');
+
+    socket.onopen = function () {
+      clearTimeout(giveUp);
+      if (socket !== ws) { socket.close(); return; }
+      socket.wasOpen = true;
+      socket.lastHeard = Date.now();
+      retryDelay = 500;
+      problem = '';
+      viewOnly = false;
+      status('Connected. Waiting for the screen…');
+      send('view:' + mode);
+      send('hello');
+      if (screen > 0) { send('screen:' + screen); }
+      send('ping:' + Date.now());
+    };
+    socket.onmessage = function (event) {
+      if (socket !== ws) { return; }
+      socket.lastHeard = Date.now();
+      if (typeof event.data !== 'string') {
+        problem = '';
+        updates.push({ socket: socket, data: event.data });
+        drawNext();
+      } else if (event.data.indexOf('ping:') === 0) {
+        pingMs = Date.now() - Number(event.data.slice(5));
+      } else if (event.data.indexOf('control:') === 0) {
+        viewOnly = event.data === 'control:off';
+      } else if (event.data.indexOf('direct:try:') === 0) {
+        addressServer = event.data.slice(11);
+        tryDirect();
+      } else if (event.data === 'direct:on') {
+        serverDirect = true;
+        showDirect();
+      } else if (event.data === 'direct:off') {
+        endDirect();
+      } else if (event.data.indexOf('rtc:') === 0) {
+        gotSignal(JSON.parse(event.data.slice(4)));
+      } else if (event.data.indexOf('screens:') === 0) {
+        gotScreens(event.data.split(':'));
+      } else if (event.data.indexOf('file') === 0) {
+        gotFile(event.data);
+      } else if (event.data.indexOf('clip') === 0) {
+        gotClipboard(event.data);
+      } else if (event.data === 'locked') {
+        notice('The Mac is locked.');
+      } else if (event.data === 'lockfailed') {
+        notice('The Mac did NOT lock. Try again.', true);
+      } else if (event.data.indexOf('problem:') === 0) {
+        problem = PROBLEMS[event.data.slice(8)] || 'Problem on the Mac.';
+        status(problem, true);
+      }
+    };
+    socket.onclose = function (event) {
+      clearTimeout(giveUp);
+      if (event.code === 4001) { location.reload(); return; }
+      if (event.code === 4002 && socket === ws) {
+        ws = null;
+        stopped = true;
+        endDirect();
+        status('Opened somewhere else.', true);
+        byId('again').hidden = false;
+        return;
+      }
+      lost(socket);
+    };
+  }
+
+  function lost(socket) {
+    if (socket !== ws) { return; }
+    ws = null;
+    updates = [];
+    endDirect();
+    status(socket.wasOpen ? 'Connection lost. Reconnecting…' : 'Cannot reach the Mac. Trying again…', true);
+    if (!socket.wasOpen) { checkLogin(); }
+    retryTimer = setTimeout(connect, retryDelay);
+    retryDelay = Math.min(retryDelay * 2, 8000);
+  }
+
+  // A refused connection may just mean the login ended, for example after the Mac's server restarted.
+  function checkLogin() {
+    var request = new XMLHttpRequest();
+    request.open('GET', '/session');
+    request.onload = function () { if (request.status === 401) { location.reload(); } };
+    request.send();
+  }
+
+  // ---- Direct video: straight from the Mac when the networks allow it. The pictures stay until it works.
+  var video = byId('video'), peer = null, channel = null, direct = false, serverDirect = false;
+  var addressServer = '', waitingAddresses = null, directTimer = null, directHeard = 0, directMs = 0, tries = 0;
+
+  // Sound starts only from a tap, which browsers insist on.
+  var audio = byId('audio'), soundTrack = null, soundOn = false;
+  function setSound(on) {
+    soundOn = on;
+    byId('sound').className = on ? 'on' : '';
+    if (!on) { audio.pause(); audio.srcObject = null; return; }
+    audio.srcObject = soundTrack;
+    var playing = audio.play();
+    if (playing && playing.catch) { playing.catch(function () { if (soundOn) { setSound(false); send('sound:off'); notice('This browser did not allow sound.', true); } }); }
+  }
+  byId('sound').onclick = function () { setSound(!soundOn); send(soundOn ? 'sound:on' : 'sound:off'); };
+
+  function tryDirect() {
+    clearTimeout(directTimer);
+    if (!window.RTCPeerConnection || !ws || peer) { return; }
+    var mine;
+    try {
+      mine = new RTCPeerConnection(addressServer ? { iceServers: [{ urls: addressServer }] } : {});
+      peer = mine;
+      channel = mine.createDataChannel('input');
+      if (mine.addTransceiver) { mine.addTransceiver('video', { direction: 'recvonly' }); mine.addTransceiver('audio', { direction: 'recvonly' }); }
+    } catch (error) { endDirect(); return; }
+    waitingAddresses = [];
+    tries += 1;
+    channel.onmessage = function (event) {
+      if (mine !== peer || typeof event.data !== 'string' || event.data.indexOf('ping:') !== 0) { return; }
+      directHeard = Date.now();
+      directMs = directHeard - Number(event.data.slice(5));
+    };
+    mine.onicecandidate = function (event) {
+      if (mine === peer && event.candidate && event.candidate.candidate) {
+        send('rtc:' + JSON.stringify({ candidate: event.candidate }));
+      }
+    };
+    mine.ontrack = function (event) {
+      if (mine !== peer) { return; }
+      // Show each picture at once instead of collecting a few first.
+      if (event.receiver) {
+        if ('jitterBufferTarget' in event.receiver) { event.receiver.jitterBufferTarget = 0; }
+        if ('playoutDelayHint' in event.receiver) { event.receiver.playoutDelayHint = 0; }
+      }
+      if (event.track.kind === 'audio') {
+        soundTrack = event.streams[0] || new MediaStream([event.track]);
+        return;
+      }
+      video.srcObject = event.streams[0] || new MediaStream([event.track]);
+      var playing = video.play();
+      if (playing && playing.catch) { playing.catch(function () {}); }
+    };
+    mine.createOffer(mine.addTransceiver ? {} : { offerToReceiveVideo: true, offerToReceiveAudio: true }).then(function (offer) {
+      return mine.setLocalDescription(offer).then(function () {
+        if (mine === peer) { send('rtc:' + JSON.stringify({ type: 'offer', sdp: offer.sdp })); }
+      });
+    }).catch(function () { if (mine === peer) { giveUpDirect(); } });
+    directTimer = setTimeout(function () { if (mine === peer && !direct) { giveUpDirect(); } }, 8000);
+  }
+
+  function gotSignal(signal) {
+    var mine = peer;
+    if (!mine) { return; }
+    if (signal.type === 'answer') {
+      mine.setRemoteDescription(new RTCSessionDescription(signal)).then(function () {
+        if (mine !== peer) { return; }
+        waitingAddresses.forEach(addAddress);
+        waitingAddresses = null;
+      }).catch(function () { if (mine === peer) { giveUpDirect(); } });
+    } else if (signal.candidate) {
+      if (waitingAddresses) { waitingAddresses.push(signal.candidate); } else { addAddress(signal.candidate); }
+    }
+  }
+  function addAddress(candidate) { peer.addIceCandidate(new RTCIceCandidate(candidate)).catch(function () {}); }
+
+  // Switch only when the Mac sends video and a picture has really arrived.
+  function showDirect() {
+    if (direct || !peer || !serverDirect || !video.videoWidth) { return; }
+    clearTimeout(directTimer);
+    direct = true;
+    directHeard = Date.now();
+    problem = '';
+    video.hidden = false;
+    canvas.hidden = true;
+    byId('sound').hidden = !soundTrack;
+    place();
+  }
+  video.addEventListener('loadeddata', showDirect);
+  video.addEventListener('resize', function () { showDirect(); place(); });
+
+  function giveUpDirect() { send('rtcstop'); endDirect(); }
+
+  function endDirect() {
+    clearTimeout(directTimer);
+    if (peer) { try { peer.close(); } catch (error) { /* already closed */ } }
+    peer = null; channel = null; serverDirect = false; waitingAddresses = null;
+    video.srcObject = null;
+    if (soundOn) { setSound(false); }
+    soundTrack = null;
+    byId('sound').hidden = true;
+    if (direct) { direct = false; tries = 0; video.hidden = true; canvas.hidden = false; place(); }
+    // Networks change, so try again later, less and less often.
+    if (addressServer && ws) { directTimer = setTimeout(tryDirect, Math.min(15000 * Math.pow(2, tries), 300000)); }
+  }
+
+  setInterval(function () {
+    if (!direct) { return; }
+    if (Date.now() - directHeard > 4000) { giveUpDirect(); return; }
+    if (channel && channel.readyState === 'open') { channel.send('ping:' + Date.now()); }
+  }, 1000);
+
+  // Updates are drawn strictly in order, so an older part can never cover a newer one.
+  function drawNext() {
+    if (drawing || !updates.length) { return; }
+    drawing = true;
+    var update = updates.shift(), view = new DataView(update.data);
+    var width = view.getUint16(0), height = view.getUint16(2), count = view.getUint8(4), at = 5;
+    var parts = [], left = count, i;
+
+    function loaded() {
+      left -= 1;
+      if (left > 0) { return; }
+      if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; place(); }
+      parts.forEach(function (part) {
+        if (part.image.width) { ctx.drawImage(part.image, part.x, part.y, part.w, part.h); }
+        URL.revokeObjectURL(part.image.src);
+      });
+      received += update.data.byteLength;
+      drawing = false;
+      if (update.socket === ws) { send('ready'); }
+      drawNext();
+    }
+
+    for (i = 0; i < count; i += 1) {
+      var size = view.getUint32(at + 8);
+      var part = { x: view.getUint16(at), y: view.getUint16(at + 2), w: view.getUint16(at + 4), h: view.getUint16(at + 6), image: new Image() };
+      part.image.onload = loaded;
+      part.image.onerror = loaded;
+      parts.push(part);
+      part.image.src = URL.createObjectURL(new Blob([new Uint8Array(update.data, at + 12, size)], { type: 'image/jpeg' }));
+      at += 12 + size;
+    }
+    if (!count) { left = 1; loaded(); }
+  }
+
+  setInterval(function () {
+    if (!ws || ws.readyState !== 1) { return; }
+    if (Date.now() - ws.lastHeard > 12000) { var dead = ws; dead.close(); lost(dead); return; }
+    send('ping:' + Date.now());
+    if (viewOnly && !problem && Date.now() > noticeUntil) { status('View only: allow Deskbuoy on the Mac under System & App Protection Override.', true); return; }
+    if (!problem && (received || direct) && Date.now() > noticeUntil) {
+      status(direct ? 'Direct · ' + directMs + ' ms' : 'Relay · ' + pingMs + ' ms · ' + (received / 1e6).toFixed(1) + ' MB');
+    }
+  }, 2000);
+
+  byId('mode').onclick = function () {
+    mode = mode === 'fast' ? 'sharp' : 'fast';
+    byId('mode').textContent = mode === 'fast' ? 'Sharper' : 'Faster';
+    send('view:' + mode);
+  };
+  byId('again').onclick = function () { stopped = false; byId('again').hidden = true; connect(); };
+  byId('logout').onclick = function () {
+    var request = new XMLHttpRequest();
+    request.open('POST', '/logout');
+    request.setRequestHeader('X-Deskbuoy', '1');
+    request.onload = function () { location.reload(); };
+    request.onerror = function () { status('Could not log out. Check the connection and try again.', true); };
+    request.send();
+  };
+
+  // Tell the Mac someone is really using the page, at most every 10 seconds.
+  var lastActive = 0;
+  function active() {
+    if (Date.now() - lastActive > 10000) { lastActive = Date.now(); send('active'); }
+  }
+  document.addEventListener('touchstart', active);
+  document.addEventListener('mousedown', active);
+  document.addEventListener('keydown', active);
+
+  // ---- Where the screen sits on the page. zoom 1 fits it all; more is closer.
+  var stage = byId('stage'), zoom = 1, panX = 0, panY = 0;
+
+  function shown() {
+    return direct && video.videoWidth ? { box: video, width: video.videoWidth, height: video.videoHeight }
+      : { box: canvas, width: canvas.width, height: canvas.height };
+  }
+  function fit() { var on = shown(); return Math.min(stage.clientWidth / on.width, stage.clientHeight / on.height); }
+
+  function place() {
+    var on = shown(), scale = fit() * zoom, width = on.width * scale, height = on.height * scale;
+    panX = width <= stage.clientWidth ? (stage.clientWidth - width) / 2 : Math.max(stage.clientWidth - width, Math.min(0, panX));
+    panY = height <= stage.clientHeight ? 0 : Math.max(stage.clientHeight - height, Math.min(0, panY));
+    on.box.style.transform = 'translate(' + panX + 'px,' + panY + 'px) scale(' + scale + ')';
+  }
+
+  function position(touch) {
+    var box = stage.getBoundingClientRect(), scale = fit() * zoom, on = shown();
+    var x = (touch.clientX - box.left - panX) / (on.width * scale);
+    var y = (touch.clientY - box.top - panY) / (on.height * scale);
+    return { x: touch.clientX, y: touch.clientY, inside: x >= 0 && x <= 1 && y >= 0 && y <= 1,
+      at: Math.round(Math.max(0, Math.min(1, x)) * 10000) + ':' + Math.round(Math.max(0, Math.min(1, y)) * 10000) };
+  }
+
+  function mark(spot) {
+    var box = stage.getBoundingClientRect(), style = byId('mark').style;
+    style.transition = 'none';
+    style.left = (spot.x - box.left) + 'px';
+    style.top = (spot.y - box.top) + 'px';
+    style.opacity = 1;
+    setTimeout(function () { style.transition = 'opacity 0.5s'; style.opacity = 0; }, 150);
+  }
+
+  // ---- Modifier keys stay on for one key or click.
+  var mods = {};
+  function takeMods(extra) {
+    var text = '';
+    ['c', 's', 'o', 't', 'w'].forEach(function (m) { if (mods[m] || (extra && extra.indexOf(m) >= 0)) { text += m; } });
+    mods = {};
+    showMods();
+    return text || '-';
+  }
+  function showMods() {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-mod]'), function (button) {
+      button.className = mods[button.getAttribute('data-mod')] ? 'on' : '';
+    });
+  }
+
+  // ---- Touch: tap clicks, hold then lift right-clicks, hold then move drags,
+  //      one finger scrolls, two fingers zoom and move the view.
+  var touch = null, pinch = null, lastTap = { time: 0, count: 0, x: 0, y: 0 };
+
+  function tapCount(spot) {
+    var near = Date.now() - lastTap.time < 400 && Math.abs(spot.x - lastTap.x) < 25 && Math.abs(spot.y - lastTap.y) < 25;
+    // Repeat taps use the first spot, so a double tap is a real double click.
+    lastTap = { time: Date.now(), count: near ? lastTap.count % 3 + 1 : 1,
+      x: near ? lastTap.x : spot.x, y: near ? lastTap.y : spot.y, at: near ? lastTap.at : spot.at };
+    return lastTap.count;
+  }
+
+  function twoFingers(list) {
+    var box = stage.getBoundingClientRect();
+    return { x: (list[0].clientX + list[1].clientX) / 2 - box.left, y: (list[0].clientY + list[1].clientY) / 2 - box.top,
+      size: Math.max(20, Math.sqrt(Math.pow(list[0].clientX - list[1].clientX, 2) + Math.pow(list[0].clientY - list[1].clientY, 2))) };
+  }
+
+  function endTouch() {
+    if (!touch) { return; }
+    clearTimeout(touch.timer);
+    if (touch.state === 'drag') { flush(); control('up:' + touch.last.at); }
+    touch = null;
+  }
+
+  // Moves are grouped, at most 20 a second through the relay and 60 a second directly.
+  var move = null, moveTimer = null;
+  function flush() {
+    clearTimeout(moveTimer);
+    moveTimer = null;
+    if (!move) { return; }
+    if (move.drag) { control('drag:' + move.drag); } else {
+      var dx = Math.round(move.dx), dy = Math.round(move.dy);
+      if (dx || dy) { control('scroll:' + move.at + ':' + dx + ':' + dy); }
+    }
+    move = null;
+  }
+  function later() { if (!moveTimer) { moveTimer = setTimeout(flush, direct ? 16 : 50); } }
+  function scroll(at, dx, dy) {
+    if (!move) { move = { at: at, dx: 0, dy: 0 }; }
+    move.dx = Math.max(-4000, Math.min(4000, move.dx + dx));
+    move.dy = Math.max(-4000, Math.min(4000, move.dy + dy));
+    later();
+  }
+
+  stage.addEventListener('touchstart', function (event) {
+    event.preventDefault();
+    active();
+    if (event.touches.length === 2) {
+      endTouch();
+      pinch = twoFingers(event.touches);
+      return;
+    }
+    if (event.touches.length !== 1 || pinch) { return; }
+    var spot = position(event.touches[0]);
+    if (!spot.inside) { return; }
+    touch = { state: 'tap', start: spot, last: spot };
+    touch.timer = setTimeout(function () {
+      if (touch && touch.state === 'tap') { touch.state = 'held'; mark(touch.start); }
+    }, 500);
+  }, { passive: false });
+
+  stage.addEventListener('touchmove', function (event) {
+    event.preventDefault();
+    if (pinch && event.touches.length === 2) {
+      var now = twoFingers(event.touches), next = Math.max(1, Math.min(6, zoom * now.size / pinch.size));
+      panX = now.x - (pinch.x - panX) * next / zoom;
+      panY = now.y - (pinch.y - panY) * next / zoom;
+      zoom = next;
+      pinch = now;
+      place();
+      return;
+    }
+    if (!touch || event.touches.length !== 1) { return; }
+    var spot = position(event.touches[0]);
+    if ((touch.state === 'tap' || touch.state === 'held') && Math.abs(spot.x - touch.start.x) + Math.abs(spot.y - touch.start.y) > 10) {
+      clearTimeout(touch.timer);
+      if (touch.state === 'held') { touch.state = 'drag'; control('down:' + touch.start.at + ':1:' + takeMods()); } else { touch.state = 'scroll'; }
+    }
+    if (touch.state === 'drag') { move = { drag: spot.at }; later(); }
+    if (touch.state === 'scroll') {
+      // About 1440 screen points across, so the page follows the finger.
+      var points = 1440 / (shown().width * fit() * zoom);
+      scroll(touch.start.at, (spot.x - touch.last.x) * points, (spot.y - touch.last.y) * points);
+    }
+    if (touch.state === 'drag' || touch.state === 'scroll') { touch.last = spot; }
+  }, { passive: false });
+
+  stage.addEventListener('touchend', function (event) {
+    event.preventDefault();
+    if (event.touches.length === 0) { pinch = null; }
+    if (!touch) { return; }
+    if (touch.state === 'tap') {
+      var count = tapCount(touch.start);
+      control('click:' + lastTap.at + ':left:' + count + ':' + takeMods());
+      mark(touch.start);
+    } else if (touch.state === 'held') {
+      control('click:' + touch.start.at + ':right:1:' + takeMods());
+    }
+    endTouch();
+  }, { passive: false });
+  stage.addEventListener('touchcancel', function () { pinch = null; endTouch(); });
+  // Stop Safari zooming the whole page.
+  document.addEventListener('gesturestart', function (event) { event.preventDefault(); });
+
+  // ---- Mouse, for when this is opened on a computer.
+  var mouseDown = false;
+  stage.addEventListener('mousedown', function (event) {
+    var spot = position(event);
+    event.preventDefault();
+    if (typing.focus) { typing.focus(); }
+    // Control-click arrives again as a right click.
+    if (event.button !== 0 || event.ctrlKey || !spot.inside) { return; }
+    mouseDown = true;
+    control('down:' + spot.at + ':' + Math.max(1, Math.min(3, event.detail || 1)) + ':' + takeMods(held(event)));
+  });
+  window.addEventListener('mousemove', function (event) {
+    if (mouseDown) { move = { drag: position(event).at }; later(); }
+  });
+  window.addEventListener('mouseup', function (event) {
+    if (mouseDown) { mouseDown = false; flush(); control('up:' + position(event).at); }
+  });
+  stage.addEventListener('contextmenu', function (event) {
+    event.preventDefault();
+    var spot = position(event);
+    if (spot.inside) { control('click:' + spot.at + ':right:1:' + takeMods()); }
+  });
+  stage.addEventListener('wheel', function (event) {
+    event.preventDefault();
+    var spot = position(event);
+    if (spot.inside) { scroll(spot.at, -event.deltaX, -event.deltaY); }
+  }, { passive: false });
+  function held(event) {
+    return (event.metaKey ? 'c' : '') + (event.shiftKey ? 's' : '') + (event.altKey ? 'o' : '') + (event.ctrlKey ? 't' : '');
+  }
+
+  // ---- Keyboard. A hidden box holds two spaces: more text means typing, less means delete.
+  var typing = byId('typing'), REST = '  ', composing = false;
+  var KEYS = { Enter: 'return', Tab: 'tab', Escape: 'esc', ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up',
+    ArrowDown: 'down', Home: 'home', End: 'end', PageUp: 'pageup', PageDown: 'pagedown', Delete: 'forwarddelete' };
+
+  function rest() { typing.value = REST; typing.setSelectionRange(2, 2); }
+  function typed() {
+    var value = typing.value;
+    if (composing) { return; }
+    if (value.length < REST.length) { control('key:delete:' + takeMods()); }
+    if (value.length > REST.length) {
+      // The iPhone turns straight quotes into curly ones, which would break passwords.
+      var text = value.slice(REST.length).replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').slice(0, 500);
+      control('text:' + takeMods() + ':' + text);
+    }
+    rest();
+  }
+  typing.addEventListener('input', typed);
+  typing.addEventListener('compositionstart', function () { composing = true; });
+  typing.addEventListener('compositionend', function () { composing = false; typed(); });
+  typing.addEventListener('keydown', function (event) {
+    active();
+    if (KEYS[event.key]) {
+      event.preventDefault();
+      control('key:' + KEYS[event.key] + ':' + takeMods(held(event)));
+    } else if ((event.metaKey || event.ctrlKey) && event.key.length === 1) {
+      event.preventDefault();
+      control('text:' + takeMods(held(event)) + ':' + event.key.toLowerCase());
+    }
+  });
+  typing.addEventListener('focus', function () { rest(); setTimeout(function () { window.scrollTo(0, 0); layout(); }, 300); });
+
+  byId('keyboard').onclick = function () {
+    var open = byId('keys').hidden;
+    byId('keys').hidden = !open;
+    byId('keyboard').className = open ? 'on' : '';
+    if (open) { typing.focus(); } else { typing.blur(); mods = {}; showMods(); }
+    layout();
+  };
+  Array.prototype.forEach.call(document.querySelectorAll('#keys button'), function (button) {
+    // Keep the iPhone keyboard open while these are used.
+    button.addEventListener('mousedown', function (event) { event.preventDefault(); });
+    button.onclick = function () {
+      var mod = button.getAttribute('data-mod'), key = button.getAttribute('data-key');
+      if (mod) { mods[mod] = !mods[mod]; showMods(); }
+      if (key) { control('key:' + key + ':' + takeMods()); }
+    };
+  });
+  byId('lock').onclick = function () {
+    // Windows shows its lock screen to nobody else, so this ends remote use until someone is there.
+    if (SYSTEM === 'windows' && !window.confirm('Lock the Mac? You can NOT unlock it from here. Someone has to do that at the computer.')) { return; }
+    mods = {};
+    showMods();
+    notice('Locking…');
+    send('lock');
+  };
+
+  // ---- Clipboard: only when asked, in either direction.
+  var clipText = byId('cliptext'), pasteNext = false;
+  var CLIP_NOTES = {
+    clipnone: 'There is no text on the Mac\'s clipboard.',
+    cliplong: 'The text on the Mac is too long.',
+    cliplocked: 'Unlock the Mac first.',
+    clipfailed: 'The Mac did not take the text.'
+  };
+  function gotClipboard(message) {
+    if (message.indexOf('clip:') === 0) {
+      clipText.value = message.slice(5);
+      notice('Got the text. Press Copy here to keep it.');
+    } else if (message === 'clipset') {
+      if (pasteNext) { control('text:c:v'); }
+      notice('Pasted on the Mac.');
+    } else if (CLIP_NOTES[message]) { notice(CLIP_NOTES[message], true); }
+    if (message !== 'clip') { pasteNext = false; }
+  }
+  byId('clipboard').onclick = function () {
+    byId('clip').hidden = !byId('clip').hidden;
+    typing.blur();
+    layout();
+  };
+  byId('clipclose').onclick = function () { byId('clip').hidden = true; clipText.value = ''; clipText.blur(); layout(); };
+  byId('clipget').onclick = function () { notice('Asking the Mac… If macOS asks there, choose Allow.'); send('clipget'); };
+  byId('clipcopy').onclick = function () {
+    function done(ok) { notice(ok ? 'Copied on this device.' : 'Select the text and copy it yourself.', !ok); }
+    function old() {
+      clipText.focus();
+      clipText.setSelectionRange(0, clipText.value.length);
+      try { done(document.execCommand('copy')); } catch (error) { done(false); }
+    }
+    if (!clipText.value) { notice('There is no text yet.', true); return; }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(clipText.value).then(function () { done(true); }, old);
+    } else { old(); }
+  };
+  byId('clippaste').onclick = function () {
+    var text = clipText.value;
+    if (!text) { notice('Paste or type the text here first.', true); return; }
+    // Counted in bytes, the way it is sent.
+    if (unescape(encodeURIComponent(text)).length > 30000) { notice('That text is too long to send.', true); return; }
+    pasteNext = true;
+    send('clipset:' + text);
+  };
+
+  // ---- Files. Sending goes to Downloads > Deskbuoy; getting starts with a window on the Mac's screen.
+  var sending = null;
+  function fileNote(text) { byId('filenote').textContent = text; layout(); }
+  function sizeText(bytes) { return bytes < 1e6 ? Math.ceil(bytes / 1e3) + ' KB' : (bytes / 1e6).toFixed(1) + ' MB'; }
+  function gotFile(message) {
+    var parts = message.split(':');
+    if (parts[0] === 'files') {
+      byId('fileopen').hidden = parts[1] !== 'on';
+      if (parts[1] !== 'on') { byId('files').hidden = true; layout(); }
+    } else if (parts[1] === 'ready') {
+      var link = document.createElement('a');
+      link.href = '/download/' + parts[2];
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.textContent = 'Save ' + parts.slice(4).join(':') + ' (' + sizeText(Number(parts[3])) + ')';
+      fileNote('');
+      byId('filenote').appendChild(link);
+      layout();
+    } else {
+      fileNote({ none: 'No file was chosen.', locked: 'Unlock the Mac first.', off: 'Files are switched off on the Mac.' }[parts[1]]
+        || 'That file could not be read.');
+    }
+  }
+  byId('fileopen').onclick = function () { byId('files').hidden = !byId('files').hidden; typing.blur(); layout(); };
+  byId('fileclose').onclick = function () { byId('files').hidden = true; layout(); };
+  byId('filepick').onclick = function () { fileNote('Choose the file in the window on the Mac\'s screen below.'); send('filepick'); };
+  byId('filesend').onclick = function () {
+    var file = byId('fileinput').files[0];
+    if (sending) { sending.abort(); return; }
+    if (!file) { fileNote('Choose a file first.'); return; }
+    var request = new XMLHttpRequest();
+    sending = request;
+    byId('filesend').textContent = 'Stop';
+    function done(text) { sending = null; byId('filesend').textContent = 'Send to Mac'; fileNote(text); }
+    request.open('POST', '/upload?name=' + encodeURIComponent(file.name));
+    request.setRequestHeader('X-Deskbuoy', '1');
+    request.setRequestHeader('Content-Type', 'application/octet-stream');
+    request.upload.onprogress = function (event) {
+      fileNote('Sending: ' + sizeText(event.loaded) + ' of ' + sizeText(file.size));
+    };
+    request.onload = function () {
+      var problems = { 401: 'Log in again.', 403: 'Unlock the Mac first, or switch files on there.', 411: 'An empty file cannot be sent.',
+        413: 'That file is too large. The limit is 500 MB.', 503: 'Other files are still on their way.', 507: 'The Mac does not have enough free space.' };
+      if (request.status === 200) { byId('fileinput').value = ''; done('Saved in Downloads > Deskbuoy as ' + request.responseText); } else {
+        done(problems[request.status] || 'The Mac could not save the file.');
+      }
+    };
+    request.onerror = function () { done('Sending failed. Check the connection.'); };
+    request.onabort = function () { done('Stopped.'); };
+    request.send(file);
+  };
+
+  // ---- Several screens.
+  var screens = 1;
+  function gotScreens(parts) {
+    screens = Number(parts[1]);
+    screen = Number(parts[2]);
+    byId('next').hidden = screens < 2;
+    byId('next').textContent = 'Screen ' + (screen + 1);
+    layout();
+  }
+  byId('next').onclick = function () { zoom = 1; send('screen:' + (screen + 1) % screens); };
+
+  // ---- Full screen. Safari on many iPhones only offers it to pages opened from the Home Screen.
+  var root = document.documentElement;
+  var enterFull = root.requestFullscreen || root.webkitRequestFullscreen;
+  var leaveFull = document.exitFullscreen || document.webkitExitFullscreen;
+  function isFull() { return document.fullscreenElement || document.webkitFullscreenElement; }
+  function showFull() { byId('full').textContent = isFull() ? 'Exit full screen' : 'Full screen'; layout(); setTimeout(layout, 300); }
+  function fullHint() { notice('To hide the address bar: open Share, choose Add to Home Screen, and start Deskbuoy from there.'); noticeUntil += 5000; }
+  // Opened from the Home Screen there is no address bar to hide.
+  byId('full').hidden = navigator.standalone === true;
+  byId('full').onclick = function () {
+    if (!enterFull) { fullHint(); return; }
+    var result = isFull() ? leaveFull.call(document) : enterFull.call(root);
+    if (result && result.catch) { result.catch(fullHint); }
+  };
+  document.addEventListener('fullscreenchange', showFull);
+  document.addEventListener('webkitfullscreenchange', showFull);
+
+  function layout() { place(); }
+  window.addEventListener('resize', layout);
+  window.addEventListener('orientationchange', function () { setTimeout(layout, 300); });
+  layout();
+
+  // Safari pauses pages in the background, so reconnect at once when the page comes back.
+  function wake() { if (!document.hidden && !ws) { retryDelay = 500; connect(); } }
+  document.addEventListener('visibilitychange', wake);
+  window.addEventListener('online', wake);
+  window.addEventListener('pageshow', wake);
+
+  connect();
+}());
+</script>
+</body>
+</html>

@@ -1,0 +1,46 @@
+// Deskbuoy for Windows: see and control this PC from any web browser. The Mac app in ../host is the model
+// for the login, the server and the messages; both use the same page.
+package main
+
+import (
+	"io"
+	"log"
+	"os"
+	"strings"
+)
+
+var (
+	version           = "dev"
+	output  io.Writer = os.Stdout
+	// Broken requests from strangers are not worth a log line.
+	quietLog = log.New(io.Discard, "", 0)
+)
+
+func port() string {
+	if p := os.Getenv("PORT"); p != "" {
+		return p
+	}
+	return "8797"
+}
+
+func main() {
+	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
+		if err := runCommand(os.Args[1]); err != nil {
+			fail(err.Error())
+		}
+		return
+	}
+	if os.Getenv("DESKBUOY_FAKE") != "1" {
+		runApp()
+		return
+	}
+	if !hasLogin() {
+		fail("No login yet. Run this first: Deskbuoy setup")
+	}
+	s := newServer(&feed{newSource: func() source { return &fakeSource{} }}, newInput(fakeHands{}))
+	l, err := s.listen(port())
+	if err == nil {
+		err = s.serve(l)
+	}
+	fail("Could not start: " + err.Error())
+}

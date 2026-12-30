@@ -3,9 +3,9 @@ name: Windows
 on:
   push:
     branches: [main, windows]
-    paths: ['windows/**', 'link/**', '.github/workflows/windows.yml']
+    paths: ['windows/**', 'link/**', 'scripts/**', 'host/Sources/Deskbuoy/web/**', '.github/workflows/windows.yml']
   pull_request:
-    paths: ['windows/**', 'link/**']
+    paths: ['windows/**', 'link/**', 'scripts/**', 'host/Sources/Deskbuoy/web/**']
 permissions:
   contents: read
 jobs:
@@ -24,11 +24,21 @@ jobs:
             windows/go.sum
       - run: go vet ./... && go test ./...
         working-directory: windows
-      - run: go build -trimpath -ldflags "-s -w" -o ../out/probe.exe ./cmd/probe
-        working-directory: windows
-      - run: go build -trimpath -ldflags "-s -w" -o ../out/DeskbuoyLink.exe .
-        working-directory: link
-      - run: out/probe.exe -quick
       - run: go test ./...
-        if: always()
         working-directory: link
+      - run: scripts/windows.sh
+        shell: bash
+      - run: go build -o ../out/check.exe .
+        working-directory: windows
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: node scripts/check.mjs out/check.exe
+      - run: node scripts/check-windows.mjs dist/Deskbuoy-Windows out/pictures
+        if: always()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures
+          path: out/pictures
+          retention-days: 3

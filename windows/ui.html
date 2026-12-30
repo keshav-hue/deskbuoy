@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+<title>Deskbuoy</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; --soft: #8882; --accent: #e8661a; }
+  body { font: 14px/1.5 "Segoe UI", sans-serif; margin: 0; padding: 20px 24px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 15px; margin: 0 0 6px; }
+  p { margin: 6px 0 10px; }
+  section { border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin: 14px 0; }
+  button { font: inherit; padding: 6px 14px; margin: 2px 6px 2px 0; border: 1px solid var(--line); border-radius: 6px; background: var(--soft); color: inherit; cursor: pointer; }
+  button.main { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  input:not([type=checkbox]) { font: inherit; width: 100%; box-sizing: border-box; padding: 7px 9px; margin: 4px 0; border: 1px solid var(--line); border-radius: 6px; }
+  label.row { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; }
+  .soft { opacity: .75; font-size: 13px; }
+  .bad { color: #d33; }
+  .codes { columns: 2; font: 15px/1.8 Consolas, monospace; margin: 8px 0; user-select: text; }
+  .link { font-family: Consolas, monospace; word-break: break-all; user-select: text; }
+  .qr { background: #fff; padding: 6px; border-radius: 6px; display: block; margin: 8px 0; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1 id="title">Deskbuoy</h1>
+<p id="status" class="soft"></p>
+<p id="message" role="status" hidden></p>
+
+<section id="login" hidden>
+  <h2 id="loginTitle"></h2>
+  <p id="loginText"></p>
+  <input id="password" type="password" autocomplete="new-password" placeholder="Password, at least 14 characters">
+  <input id="again" type="password" autocomplete="new-password" placeholder="Password again">
+  <p id="passwordNote" class="soft">Four or five random words work well. Do not use your Windows password here.</p>
+  <button id="save" class="main"></button> <button id="cancel">Cancel</button>
+</section>
+
+<section id="codes" hidden>
+  <h2>Your one-time codes</h2>
+  <p>Write these down, or copy them into a password manager now. They cannot be shown again. Each works for one login, and any older codes no longer work.</p>
+  <div id="list" class="codes"></div>
+  <button id="copyCodes">Copy Codes</button> <button id="saved" class="main">I Have Saved Them</button>
+</section>
+
+<section id="link" hidden>
+  <h2>Link for your phone</h2>
+  <div id="linkOff">
+    <p>Your phone reaches this PC through Tailscale, a free service for personal use. Tailscale is built in, so you do not need its app on either device.</p>
+    <input id="name" maxlength="40" spellcheck="false" aria-label="Name of this PC">
+    <p class="soft">This name becomes part of a public web address, so do not use your own name.</p>
+    <button id="turnOn" class="main">Turn Link On</button>
+  </div>
+  <p id="linkText"></p>
+  <button id="openPage" class="main"></button>
+  <div id="linkOn">
+    <img id="qr" class="qr" alt="QR code for the link">
+    <p id="address" class="link"></p>
+    <p class="soft">Open this in the phone's browser, or point its camera at the code. Then log in with your password and one of your codes.</p>
+    <button id="copyLink">Copy Link</button>
+  </div>
+  <p id="expires" class="soft"></p>
+  <button id="devices">Open Tailscale Devices Page</button>
+  <button id="turnOff">Turn Link Off</button>
+  <button id="signOut">Sign Out of Tailscale…</button>
+</section>
+
+<section id="before" hidden>
+  <h2>Before you leave this PC alone</h2>
+  <p><b>Do not lock it, and do not sign out.</b> Windows shows its lock screen only to someone at the PC, so Deskbuoy cannot unlock it. After a restart, someone has to sign in at the PC first.</p>
+  <p>If your screen saver asks for a sign-in, switch that off, because it locks the PC too.</p>
+  <p>Keep it plugged in with the lid open. Anyone who can walk up to it can use it, so leave it in a safe place.</p>
+  <button id="done" class="main">Finish Setup</button>
+</section>
+
+<section id="options" hidden>
+  <h2>Options</h2>
+  <label class="row"><input id="startup" type="checkbox"><span>Start Deskbuoy when I sign in to Windows</span></label>
+  <label class="row"><input id="awake" type="checkbox"><span>Keep this PC awake while the link is on<br><span class="soft">A sleeping PC cannot be reached. This uses more power.</span></span></label>
+</section>
+
+<section id="manage" hidden>
+  <h2>Login</h2>
+  <p id="left"></p>
+  <button id="newCodes">Make New Codes…</button>
+  <button id="change">Change Password…</button>
+  <button id="logout">Log Out Every Device</button>
+</section>
+
+<script>
+'use strict'
+const $ = id => document.getElementById(id)
+let state = null, changing = false, showing = ''
+const show = (id, on) => { $(id).hidden = !on }
+const text = (id, value) => { if ($(id).textContent !== value) $(id).textContent = value }
+
+async function copy(value, button) {
+  const box = document.createElement('textarea')
+  box.value = value
+  document.body.append(box)
+  box.select()
+  const ok = document.execCommand('copy')
+  box.remove()
+  const before = button.textContent
+  button.textContent = ok ? 'Copied' : 'Could not copy'
+  setTimeout(() => { button.textContent = before }, 1500)
+}
+
+async function run(name, value = '') { await act(name, value); await refresh() }
+
+function draw(s) {
+  const codes = s.codes || [], hasCodes = codes.length > 0
+  const asking = !hasCodes && (!s.hasLogin || s.broken || changing)
+  const link = s.link.kind, rest = !hasCodes && !asking
+  text('title', s.setupDone ? 'Deskbuoy' : 'Set up Deskbuoy')
+  text('status', s.viewing ? 'A device is viewing this PC now.' : link === 'on' ? 'Ready. No device is viewing.' : 'The link is off, so this PC cannot be reached from outside.')
+  show('message', !!s.message)
+  text('message', s.message)
+  $('message').className = s.bad ? 'bad' : ''
+
+  show('login', asking)
+  text('loginTitle', s.broken ? 'The login file cannot be read' : changing ? 'Change password' : 'Choose a password')
+  text('loginText', s.broken ? 'Nobody can log in until you create a new login.' : changing ? 'Every device is logged out. Your codes keep working.'
+    : 'You will type it on your phone. Anyone who has it and one of your codes can control this PC, so do not reuse another password. Next you will get 20 one-time codes.')
+  text('save', s.busy ? 'One moment…' : changing ? 'Change Password' : 'Create Login')
+  show('cancel', changing && !s.busy)
+  const password = $('password').value, again = $('again').value
+  $('save').disabled = s.busy || [...password].length < 14 || password !== again
+  text('passwordNote', again && password !== again ? 'The two passwords do not match yet.' : 'Four or five random words work well. Do not use your Windows password here.')
+
+  show('codes', hasCodes)
+  const joined = codes.join()
+  if (joined !== showing) {
+    showing = joined
+    $('list').replaceChildren(...codes.map((code, i) => { const d = document.createElement('div'); d.textContent = String(i + 1).padStart(2, '\u2007') + '. ' + code; return d }))
+  }
+
+  show('link', rest)
+  show('linkOff', link === 'off')
+  if (document.activeElement !== $('name') && !$('name').value) $('name').value = s.name
+  show('linkText', link !== 'off' && link !== 'on')
+  text('linkText', { starting: 'Connecting to Tailscale…', waiting: s.link.text || 'Please wait…', problem: s.link.text,
+    signin: 'Sign in to Tailscale in your browser, or create a free account there. Then come back here.',
+    approve: 'One more click: Tailscale asks you to allow public links (called Funnel) for your account.' }[link] || '')
+  $('linkText').className = link === 'problem' ? 'bad' : ''
+  show('openPage', link === 'signin' || link === 'approve')
+  text('openPage', link === 'signin' ? 'Open Sign-In Page' : 'Open Approval Page')
+  show('linkOn', link === 'on')
+  if (link === 'on') { text('address', s.link.url); if ($('qr').src !== s.qr) $('qr').src = s.qr }
+  const expires = link === 'on' && s.link.expires > 0
+  show('expires', expires)
+  show('devices', expires)
+  if (expires) text('expires', 'The Tailscale sign-in ends on ' + new Date(s.link.expires * 1000).toLocaleDateString() + '. To stop that, choose "Disable key expiry" for this device on the Tailscale page.')
+  show('turnOff', link !== 'off')
+  show('signOut', s.signedIn && (link === 'off' || link === 'on'))
+
+  show('before', rest && !s.setupDone && link === 'on')
+  show('options', rest)
+  $('startup').checked = s.startup
+  $('awake').checked = s.awake
+  show('manage', rest && s.setupDone)
+  text('left', s.codesLeft + ' one-time codes left. Making new ones cancels the old ones.')
+  for (const id of ['newCodes', 'change']) $(id).disabled = s.busy || s.viewing
+}
+
+async function refresh() { state = await getState(); draw(state) }
+
+for (const id of ['password', 'again']) $(id).oninput = () => draw(state)
+$('save').onclick = async () => {
+  const value = $('password').value, name = changing ? 'password' : 'create'
+  $('password').value = $('again').value = ''
+  await act(name, value)
+  do { await new Promise(r => setTimeout(r, 200)); await refresh() } while (state.busy)
+  if (!state.bad) changing = false
+  draw(state)
+}
+$('again').onkeydown = e => { if (e.key === 'Enter' && !$('save').disabled) $('save').click() }
+$('cancel').onclick = () => { changing = false; $('password').value = $('again').value = ''; draw(state) }
+$('copyCodes').onclick = () => copy('Deskbuoy one-time codes\r\n' + state.codes.map((c, i) => (i + 1) + '. ' + c).join('\r\n'), $('copyCodes'))
+$('saved').onclick = () => run('saved')
+$('turnOn').onclick = () => run('linkOn', $('name').value.trim())
+$('openPage').onclick = () => run('page')
+$('copyLink').onclick = () => copy(state.link.url, $('copyLink'))
+$('devices').onclick = () => run('page', 'devices')
+$('turnOff').onclick = () => run('linkOff')
+$('signOut').onclick = () => { if (confirm('Sign this PC out of Tailscale? The link stops until you sign in again.')) run('signOut') }
+$('done').onclick = () => run('done')
+$('startup').onchange = () => run('startup', $('startup').checked ? 'on' : 'off')
+$('awake').onchange = () => run('awake', $('awake').checked ? 'on' : 'off')
+$('newCodes').onclick = () => { if (confirm('Make 20 new codes? The old ones stop working.')) run('codes') }
+$('change').onclick = () => { changing = true; draw(state); $('password').focus() }
+$('logout').onclick = () => run('logout')
+refresh()
+setInterval(refresh, 1000)
+</script>
+</body>
+</html>

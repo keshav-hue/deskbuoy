@@ -1,12 +1,15 @@
 // Checks the server and login. Build first, then:  node scripts/check.mjs
 // Uses a temporary login folder and its own ports, so the real login is never touched.
+// For the Windows version:  node scripts/check.mjs path/to/its/program
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 
-const bin = path.resolve(import.meta.dirname, '../host/.build/release/Deskbuoy')
+const other = process.argv[2]  // the Windows version, which can also be checked on a Mac
+const bin = other ? path.resolve(other) : path.resolve(import.meta.dirname, '../host/.build/release/Deskbuoy')
+const onWindows = process.platform === 'win32'
 const password = 'correct horse & battery+100% é'
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 let failed = 0
@@ -14,6 +17,10 @@ const ok = (name, good, note = '') => { if (!good) failed++; console.log(good ? 
 const servers = []
 
 function setup(home, pw = password, again = pw, command = 'setup') {
+  if (other) {
+    const r = spawnSync(bin, [command], { encoding: 'utf8', input: `${pw}\n${again}\n`, env: { ...process.env, DESKBUOY_HOME: home } })
+    return { status: r.status, out: r.stdout, codes: r.stdout.match(/\b[2-9A-Z]{5}-[2-9A-Z]{5}\b/g) || [] }
+  }
   const script = `set timeout 5
 spawn $env(BIN) ${command}
 expect "Type yes" {send "yes\\r"; exp_continue} "Password: " {} timeout {exit 9}
@@ -65,12 +72,12 @@ async function basics() {
   const home = newHome()
   ok('short password refused', setup(home, 'short').status === 1 && !fs.existsSync(home + '/auth.json'))
   ok('mismatched password refused', setup(home, password, password + 'x').status === 1 && !fs.existsSync(home + '/auth.json'))
-  const none = spawnSync(bin, { env: { ...process.env, PORT: 8795, DESKBUOY_HOME: home }, timeout: 5000 })
+  const none = spawnSync(bin, { env: { ...process.env, PORT: 8795, DESKBUOY_HOME: home, ...(other ? { DESKBUOY_FAKE: 1 } : {}) }, timeout: 5000 })
   ok('will not start without a login', none.status === 1)
   const { codes } = setup(home)
   const saved = fs.readFileSync(home + '/auth.json', 'utf8')
   ok('20 different codes', new Set(codes).size === 20, codes.length)
-  ok('login file is private', (fs.statSync(home + '/auth.json').mode & 0o777) === 0o600)
+  ok('login file is private', onWindows || (fs.statSync(home + '/auth.json').mode & 0o777) === 0o600)
   ok('no password or code saved', !saved.includes('horse') && !codes.some(c => saved.includes(c) || saved.includes(c.replace('-', ''))))
 
   const port = 8791; let server = await start(port, home)
@@ -85,7 +92,7 @@ async function basics() {
   ok('visitor sees only the login page', front.status === 200 && front.text.includes('One-time code') && !front.text.includes('id="screen"'))
   ok('visitor has no session', session.status === 401)
   ok('visitor cannot open the live connection', noWs.status === 401)
-  ok('odd path', odd.status === 404); ok('path traversal', trav.status === 404)
+  ok('odd path', odd.status === (other ? 400 : 404)); ok('path traversal', trav.status === 404)
   ok('large body refused', big.status === 413); ok('chunked body refused', chunk.status === 413)
   ok('broken encoding refused', badPct.status === 400, badPct.status)
   ok('login from another site refused', noHeader.status === 403 && evil.status === 403)
@@ -98,7 +105,7 @@ async function basics() {
   const good = await login(port, password, codes[0].toLowerCase().replace('-', ' '), from('1.1.1.3'))
   const cookie = cookieOf(good)
   ok('right login works, code survived the wrong password', good.status === 200 && /^__Host-sa=[0-9a-f]{64}$/.test(cookie), good.status)
-  ok('cookie is protected', /Set-Cookie: .*HttpOnly.*SameSite=Lax.*Secure/.test(good.text))
+  ok('cookie is protected', ['Path=/', 'HttpOnly', 'SameSite=Lax', 'Secure'].every(x => good.text.match(/Set-Cookie: (.*)\r/)[1].split('; ').includes(x)))
   ok('code cannot be reused', (await login(port, password, codes[0], from('1.1.1.4'))).status === 401)
   const race = await Promise.all([1, 2, 3].map(i => login(port, password, codes[1], from('2.2.2.' + i))))
   ok('same code at the same moment works once', race.filter(r => r.status === 200).length === 1)
@@ -194,8 +201,8 @@ async function control() {
   const sc = await run('scroll:5000:5000:-7:40'); ok('scroll', sc.at(-1).endsWith('scroll -7,40'), sc)
   const typed = (await run('text:-:aZ1:@ é😀')).filter(e => e.startsWith('10 ')).map(e => JSON.parse(e.replace(/^.*text /, '').replace(/\\u\{(\w+)\}/g, (_, h) => String.fromCodePoint(parseInt(h, 16))))).join('')
   ok('typing gives the right characters', typed === 'aZ1:@ é😀', typed)
-  const cmd = await run('text:c:c'); ok('command shortcut uses the real key', cmd.length === 2 && cmd[0].includes('flags ' + 0x100000 + ' key 8 '), cmd)
-  ok('special keys', (await run('key:return:-', 'key:left:-')).filter(e => e.startsWith('10 ')).map(e => e.match(/key (\d+)/)[1]).join() === '36,123')
+  const cmd = await run('text:c:c'); ok('command shortcut uses the real key', cmd.length === 2 && cmd[0].includes('flags ' + 0x100000 + (other ? ' key c ' : ' key 8 ')), cmd)
+  ok('special keys', (await run('key:return:-', 'key:left:-')).filter(e => e.startsWith('10 ')).map(e => e.match(/key (\w+)/)[1]).join() === (other ? 'return,left' : '36,123'))
   ok('page is told control is allowed', a.buf.includes('control:on'))
   ok('lock button', (await run('lock')).join() === 'lock' && a.buf.includes('locked'))
   const bad = await run('click:10001:0:left:1:-', 'click:-1:0:left:1:-', 'click:1:1:middle:1:-', 'click:1:1:left:9:-', 'click:1:1:left:1:z', 'click:1', 'scroll:1:1:99999999999:1', 'scroll:1:1:-2147483648:1', 'key:power:-', 'key', 'text:c', 'text', ':', '')
@@ -386,7 +393,9 @@ async function timing() {
   ok('recovers after the limit', (await req(port, 'GET', '/')).status === 200 && server.exitCode === null)
 }
 
-try { await Promise.all([basics(), viewing(), control(), direct(), clipboardAndScreens(), files(), timing()]) } catch (e) { failed++; console.log('FAIL', e) }
+// The Windows version does not have direct video, the clipboard, several screens and files yet.
+const parts = other ? [basics, viewing, control, timing] : [basics, viewing, control, direct, clipboardAndScreens, files, timing]
+try { await Promise.all(parts.map(part => part())) } catch (e) { failed++; console.log('FAIL', e) }
 servers.forEach(s => s.kill())
 console.log(failed ? `${failed} FAILED` : 'All checks passed')
 process.exit(failed ? 1 : 0)

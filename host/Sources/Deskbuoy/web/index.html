@@ -100,7 +100,11 @@
   var mode = 'fast', updates = [], drawing = false, pingMs = 0, received = 0, problem = '', viewOnly = false, noticeUntil = 0;
   var screen = 0;
   var canvas = byId('screen'), ctx = canvas.getContext('2d');
+  // The computer being controlled. The Windows app changes this, see windows/page.go.
+  var SYSTEM = 'mac';
   var PROBLEMS = {
+    locked: 'The Mac is locked. Someone has to unlock it there.',
+    secure: 'The Mac is asking for an administrator. Someone has to answer there.',
     permission: 'The Mac has not allowed screen recording yet.',
     capture: 'The Mac cannot show its screen right now. Trying again…'
   };
@@ -426,7 +430,7 @@
   var mods = {};
   function takeMods(extra) {
     var text = '';
-    ['c', 's', 'o', 't'].forEach(function (m) { if (mods[m] || (extra && extra.indexOf(m) >= 0)) { text += m; } });
+    ['c', 's', 'o', 't', 'w'].forEach(function (m) { if (mods[m] || (extra && extra.indexOf(m) >= 0)) { text += m; } });
     mods = {};
     showMods();
     return text || '-';
@@ -621,7 +625,14 @@
       if (key) { control('key:' + key + ':' + takeMods()); }
     };
   });
-  byId('lock').onclick = function () { mods = {}; showMods(); notice('Locking…'); send('lock'); };
+  byId('lock').onclick = function () {
+    // Windows shows its lock screen to nobody else, so this ends remote use until someone is there.
+    if (SYSTEM === 'windows' && !window.confirm('Lock the Mac? You can NOT unlock it from here. Someone has to do that at the computer.')) { return; }
+    mods = {};
+    showMods();
+    notice('Locking…');
+    send('lock');
+  };
 
   // ---- Clipboard: only when asked, in either direction.
   var clipText = byId('cliptext'), pasteNext = false;
