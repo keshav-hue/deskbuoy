@@ -1,0 +1,229 @@
+// Checks the server and login. Build first, then:  node scripts/check.mjs
+// Uses a temporary login folder and its own ports, so the real login is never touched.
+import { spawn, spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import net from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+
+const bin = path.resolve(import.meta.dirname, '../host/.build/release/Deskbuoy')
+const password = 'correct horse & battery+100% é'
+const sleep = ms => new Promise(r => setTimeout(r, ms))
+let failed = 0
+const ok = (name, good, note = '') => { if (!good) failed++; console.log(good ? 'PASS' : 'FAIL', name, good ? '' : note) }
+const servers = []
+
+function setup(home, pw = password, again = pw, command = 'setup') {
+  const script = `set timeout 5
+spawn $env(BIN) ${command}
+expect "Type yes" {send "yes\\r"; exp_continue} "Password: " {} timeout {exit 9}
+send -- "$env(PW)\\r"
+expect "again: " {send -- "$env(PW2)\\r"; exp_continue} eof {} timeout {exit 9}
+exit [lindex [wait] 3]`
+  const r = spawnSync('/usr/bin/expect', ['-c', script], { encoding: 'utf8', env: { ...process.env, BIN: bin, PW: pw, PW2: again, DESKBUOY_HOME: home } })
+  return { status: r.status, out: r.stdout, codes: [...r.stdout.matchAll(/\b([2-9A-Z]{5}-[2-9A-Z]{5})\b/g)].map(m => m[1]) }
+}
+const newHome = () => fs.mkdtempSync(path.join(os.tmpdir(), 'deskbuoy-'))
+async function start(port, home, env = {}) {
+  const p = spawn(bin, { env: { ...process.env, PORT: port, DESKBUOY_HOME: home, DESKBUOY_FAKE: 1, ...env } })
+  p.log = ''
+  p.stdout.on('data', d => p.log += d); p.stderr.on('data', d => p.log += d)
+  servers.push(p)
+  for (let i = 0; i < 100 && !p.log.includes('Ready'); i++) await sleep(100)
+  if (!p.log.includes('Ready')) throw new Error('server did not start: ' + p.log)
+  return p
+}
+function raw(port, text, wait = 6000) {
+  return new Promise(resolve => {
+    const s = net.connect(port, '127.0.0.1'), t = Date.now()
+    let data = Buffer.alloc(0), over = false
+    const end = closed => { if (over) return; over = true; clearTimeout(timer); s.destroy(); const str = data.toString('latin1'); resolve({ data, text: str, status: +str.slice(9, 12), closed, ms: Date.now() - t }) }
+    const timer = setTimeout(() => end(false), wait)
+    s.on('connect', () => s.write(text)); s.on('data', d => { data = Buffer.concat([data, d]) })
+    s.on('error', () => {}); s.on('close', () => end(true))
+  })
+}
+const host = 'mac.example.ts.net'
+const req = (port, method, url, headers = {}, body = '') => raw(port,
+  `${method} ${url} HTTP/1.1\r\n` + Object.entries({ Host: host, ...(body ? { 'Content-Length': Buffer.byteLength(body) } : {}), ...headers }).map(([k, v]) => `${k}: ${v}\r\n`).join('') + '\r\n' + body)
+const login = (port, pw, code, extra = {}) => req(port, 'POST', '/login', { 'X-Deskbuoy': 1, Origin: 'https://' + host, ...extra }, `password=${encodeURIComponent(pw)}&code=${encodeURIComponent(code)}`)
+const cookieOf = r => (r.text.match(/Set-Cookie: ([^;]+)/) || [])[1]
+const wsHead = { Upgrade: 'websocket', Connection: 'Upgrade', 'Sec-WebSocket-Version': 13, 'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==' }
+const msg = t => { const b = Buffer.from(t); return Buffer.concat([Buffer.from([0x81, 0x80 | b.length, 0, 0, 0, 0]), b]) }
+function ws(port, cookie, origin = 'https://' + host) {
+  const s = net.connect(port, '127.0.0.1'); s.buf = Buffer.alloc(0); s.gone = false
+  s.on('data', d => { s.buf = Buffer.concat([s.buf, d]) }); s.on('error', () => {}); s.on('close', () => { s.gone = true })
+  s.write('GET /ws HTTP/1.1\r\n' + Object.entries({ Host: host, Origin: origin, Cookie: cookie, ...wsHead }).map(([k, v]) => `${k}: ${v}\r\n`).join('') + '\r\n')
+  s.kicked = () => s.gone && s.buf.subarray(-4).equals(Buffer.from([0x88, 2, 0x0f, 0xa1]))
+  return s
+}
+
+async function basics() {
+  const home = newHome()
+  ok('short password refused', setup(home, 'short').status === 1 && !fs.existsSync(home + '/auth.json'))
+  ok('mismatched password refused', setup(home, password, password + 'x').status === 1 && !fs.existsSync(home + '/auth.json'))
+  const none = spawnSync(bin, { env: { ...process.env, PORT: 8795, DESKBUOY_HOME: home }, timeout: 5000 })
+  ok('will not start without a login', none.status === 1)
+  const { codes } = setup(home)
+  const saved = fs.readFileSync(home + '/auth.json', 'utf8')
+  ok('20 different codes', new Set(codes).size === 20, codes.length)
+  ok('login file is private', (fs.statSync(home + '/auth.json').mode & 0o777) === 0o600)
+  ok('no password or code saved', !saved.includes('horse') && !codes.some(c => saved.includes(c) || saved.includes(c.replace('-', ''))))
+
+  const port = 8791; let server = await start(port, home)
+  const from = ip => ({ 'X-Forwarded-For': ip })
+  const [front, session, noWs, odd, trav, big, chunk, badPct, noHeader, evil, badHost, empty] = await Promise.all([
+    req(port, 'GET', '/'), req(port, 'GET', '/session'), req(port, 'GET', '/ws', { ...wsHead, Origin: 'https://' + host }),
+    req(port, 'GET', '?'), req(port, 'GET', '/../../etc/passwd'),
+    req(port, 'POST', '/login', { 'X-Deskbuoy': 1 }, 'a'.repeat(5000)), req(port, 'POST', '/login', { 'Transfer-Encoding': 'chunked' }),
+    req(port, 'POST', '/login', { 'X-Deskbuoy': 1 }, 'password=%zz&code=%'), req(port, 'POST', '/login', {}, 'password=a&code=b'),
+    req(port, 'POST', '/login', { 'X-Deskbuoy': 1, Origin: 'https://evil.example' }, 'password=a&code=b'),
+    req(port, 'GET', '/', { Host: "x'; script-src *" }), raw(port, '\r\n\r\n')])
+  ok('visitor sees only the login page', front.status === 200 && front.text.includes('One-time code') && !front.text.includes('id="screen"'))
+  ok('visitor has no session', session.status === 401)
+  ok('visitor cannot open the live connection', noWs.status === 401)
+  ok('odd path', odd.status === 404); ok('path traversal', trav.status === 404)
+  ok('large body refused', big.status === 413); ok('chunked body refused', chunk.status === 413)
+  ok('broken encoding refused', badPct.status === 400, badPct.status)
+  ok('login from another site refused', noHeader.status === 403 && evil.status === 403)
+  ok('odd host refused', badHost.status === 400); ok('empty request', empty.status === 400)
+
+  const a = await login(port, 'wrong password here', codes[0], from('1.1.1.1'))
+  const b = await login(port, password, 'AAAAA-AAAAA', from('1.1.1.2'))
+  ok('wrong password or code refused', a.status === 401 && b.status === 401)
+  ok('both errors look the same', a.text.split('\r\n\r\n')[1] === b.text.split('\r\n\r\n')[1])
+  const good = await login(port, password, codes[0].toLowerCase().replace('-', ' '), from('1.1.1.3'))
+  const cookie = cookieOf(good)
+  ok('right login works, code survived the wrong password', good.status === 200 && /^__Host-sa=[0-9a-f]{64}$/.test(cookie), good.status)
+  ok('cookie is protected', /Set-Cookie: .*HttpOnly.*SameSite=Lax.*Secure/.test(good.text))
+  ok('code cannot be reused', (await login(port, password, codes[0], from('1.1.1.4'))).status === 401)
+  const race = await Promise.all([1, 2, 3].map(i => login(port, password, codes[1], from('2.2.2.' + i))))
+  ok('same code at the same moment works once', race.filter(r => r.status === 200).length === 1)
+  ok('logged in page', (await req(port, 'GET', '/', { Cookie: cookie })).text.includes('id="screen"'))
+
+  const foreign = ws(port, cookie, 'https://evil.example'); await sleep(300)
+  ok('live connection from another site refused', foreign.buf.includes('403'))
+  const live = ws(port, cookie); await sleep(300)
+  ok('live connection opens', live.buf.includes('s3pPLMBiTxaQ9kYGzzhZRbK+xOo='))
+  live.write(msg('ping:5')); live.write(msg('nope')); live.write(msg('ready')); await sleep(200)
+  ok('ping answered', live.buf.includes('ping:5'))
+  ok('nothing is sent until asked', updates(live).length === 0)
+  const bad = [Buffer.from([0x81, 1, 65]), Buffer.from([0x81, 0xff, 0, 0, 0, 0, 0, 0, 0, 0])].map(x => { const s = ws(port, cookie); setTimeout(() => s.write(x), 300); return s })
+  await sleep(700)
+  ok('malformed messages dropped', bad.every(s => s.gone))
+  await req(port, 'POST', '/logout', { 'X-Deskbuoy': 1, Cookie: cookie }); await sleep(200)
+  ok('logout cuts the live connection', live.kicked())
+  ok('old cookie stops working', (await req(port, 'GET', '/session', { Cookie: cookie })).status === 401)
+
+  const tries = []; for (let i = 0; i < 4; i++) tries.push((await login(port, 'nope nope nope', 'x', { 'X-Forwarded-For': `9.9.9.${i}, 3.3.3.3` })).status)
+  ok('repeated guesses slowed, faked address ignored', tries.join() === '401,401,401,429', tries)
+  ok('others can still log in meanwhile', (await login(port, password, codes[2], from('4.4.4.4'))).status === 200)
+
+  const c2 = cookieOf(await login(port, password, codes[3], from('5.5.5.5'))), l2 = ws(port, c2); await sleep(300)
+  spawnSync(bin, ['logout-all'], { env: { ...process.env, DESKBUOY_HOME: home } })
+  for (let i = 0; i < 35 && !l2.gone; i++) await sleep(200)
+  ok('logout-all cuts every device', l2.kicked())
+  server.kill(); await sleep(300); server = await start(port, home)
+  ok('used codes stay used after a restart', (await login(port, password, codes[3], from('6.6.6.6'))).status === 401)
+  const fresh = spawnSync(bin, ['codes'], { encoding: 'utf8', env: { ...process.env, DESKBUOY_HOME: home } }).stdout.match(/\w{5}-\w{5}/g)
+  ok('new codes replace old ones', (await login(port, password, codes[5], from('7.7.7.7'))).status === 401 && (await login(port, password, fresh[0], from('8.8.8.8'))).status === 200)
+  const next = 'another long password 42', before = cookieOf(await login(port, password, fresh[1], from('10.0.0.1')))
+  ok('password change works', setup(home, next, next, 'password').status === 0)
+  const [oldPw, newPw] = [await login(port, password, fresh[2], from('10.0.0.2')), await login(port, next, fresh[2], from('10.0.0.3'))]
+  ok('only the new password works, codes are kept', oldPw.status === 401 && newPw.status === 200)
+  await sleep(5500)
+  ok('password change logs devices out', (await req(port, 'GET', '/session', { Cookie: before })).status === 401 && (await req(port, 'GET', '/session', { Cookie: cookieOf(newPw) })).status === 200)
+}
+
+// Reads the server's WebSocket messages and returns the screen updates.
+function updates(s) {
+  const out = []; let at = s.buf.indexOf('\r\n\r\n') + 4
+  while (at + 2 <= s.buf.length) {
+    const op = s.buf[at] & 15; let n = s.buf[at + 1], head = 2
+    if (n === 126) { if (at + 4 > s.buf.length) break; n = s.buf.readUInt16BE(at + 2); head = 4 }
+    else if (n === 127) { if (at + 10 > s.buf.length) break; n = Number(s.buf.readBigUInt64BE(at + 2)); head = 10 }
+    if (at + head + n > s.buf.length) break
+    const b = s.buf.subarray(at + head, at + head + n); at += head + n
+    if (op !== 2) continue
+    const u = { width: b.readUInt16BE(0), height: b.readUInt16BE(2), bytes: n, parts: [] }; let q = 5
+    for (let i = 0; i < b[4]; i++) { const len = b.readUInt32BE(q + 8); u.parts.push({ x: b.readUInt16BE(q), y: b.readUInt16BE(q + 2), w: b.readUInt16BE(q + 4), h: b.readUInt16BE(q + 6), jpeg: b[q + 12] === 0xff && b[q + 13] === 0xd8 && b[q + 12 + len - 1] === 0xd9 }); q += 12 + len }
+    u.whole = q === n; out.push(u)
+  }
+  return out
+}
+
+async function viewing() {
+  const home = newHome(), { codes } = setup(home), port = 8793
+  const server = await start(port, home), cookie = cookieOf(await login(port, password, codes[0]))
+  const a = ws(port, cookie); await sleep(300); a.write(msg('view:fast')); await sleep(1500)
+  let u = updates(a)
+  ok('first update is the full screen', u[0]?.width === 1024 && u[0].height === 640 && u[0].parts[0].w === 1024 && u[0].parts[0].h === 640, JSON.stringify(u[0]))
+  ok('updates are well formed', u.every(x => x.whole && x.parts.length > 0 && x.parts.every(p => p.jpeg)))
+  ok('stops at 3 when the phone does not keep up', u.length === 3, u.length)
+  ok('later updates are only the changed part', u[1].bytes < u[0].bytes / 4, `${u[0].bytes} then ${u[1].bytes}`)
+  let seen = 0, last = Date.now(), quiet = 0
+  const t = setInterval(() => { const n = updates(a).length; if (n > seen) { last = Date.now(); for (; seen < n; seen++) a.write(msg('ready')) } quiet = Math.max(quiet, Date.now() - last) }, 50)
+  await sleep(7000); clearInterval(t); u = updates(a)
+  ok('keeps going when the phone keeps up', u.length > 15, u.length)
+  ok('settled screen is sent again sharper', u.slice(1).filter(x => x.parts.some(p => p.w === 1024 && p.h >= 128 && p.y > 0)).length >= 3, JSON.stringify(u.map(x => x.parts.map(p => [p.x, p.y, p.w, p.h]))))
+  ok('still screen sends nothing', quiet > 1200, quiet)
+  const before = u.length; for (let i = 0; i < 3; i++) a.write(msg('ready')); a.write(msg('view:sharp')); await sleep(800)
+  ok('sharper mode sends a bigger full screen', updates(a).slice(before).some(x => x.width === 1600 && x.parts[0].w === 1600))
+  const b = ws(port, cookie); await sleep(300); b.write(msg('view:fast')); await sleep(700)
+  ok('newest viewer takes over', a.gone && a.buf.subarray(-4).equals(Buffer.from([0x88, 2, 0x0f, 0xa2])) && updates(b).length > 0)
+  await req(port, 'POST', '/logout', { 'X-Deskbuoy': 1, Cookie: cookie }); await sleep(300)
+  ok('logout stops the picture', b.kicked() && server.log.includes('Viewing stopped'))
+}
+
+async function control() {
+  const home = newHome(), { codes } = setup(home), port = 8798
+  const server = await start(port, home), cookie = cookieOf(await login(port, password, codes[0]))
+  const events = () => server.log.split('\n').filter(l => l.includes('EVENT')).map(l => l.replace(/^.*EVENT /, ''))
+  const a = ws(port, cookie); await sleep(300)
+  const run = async (...m) => { const n = events().length; m.forEach(x => a.write(msg(x))); await sleep(350); return events().slice(n) }
+  ok('no control before viewing', (await run('click:5000:5000:left:1:-')).length === 0)
+  a.write(msg('view:fast')); await sleep(400)
+  const c = await run('click:0:0:left:2:cs')
+  ok('double click with keys held', c.length === 3 && /^1 at 0,0 /.test(c[1]) && c[1].endsWith('count 2') && c[1].includes('flags ' + (0x100000 | 0x20000)) && c[2].startsWith('2 '), c)
+  ok('right click', (await run('click:5000:5000:right:1:-')).map(e => e.split(' ')[0]).join() === '5,3,4')
+  ok('drag', (await run('down:100:100:1:-', 'drag:200:200', 'up:300:300')).map(e => e.split(' ')[0]).join() === '5,1,6,2')
+  ok('drag without a press ignored', (await run('drag:200:200', 'up:1:1')).length === 0)
+  const sc = await run('scroll:5000:5000:-7:40'); ok('scroll', sc.at(-1).endsWith('scroll -7,40'), sc)
+  const typed = (await run('text:-:aZ1:@ é😀')).filter(e => e.startsWith('10 ')).map(e => JSON.parse(e.replace(/^.*text /, '').replace(/\\u\{(\w+)\}/g, (_, h) => String.fromCodePoint(parseInt(h, 16))))).join('')
+  ok('typing gives the right characters', typed === 'aZ1:@ é😀', typed)
+  const cmd = await run('text:c:c'); ok('command shortcut uses the real key', cmd.length === 2 && cmd[0].includes('flags ' + 0x100000 + ' key 8 '), cmd)
+  ok('special keys', (await run('key:return:-', 'key:left:-')).filter(e => e.startsWith('10 ')).map(e => e.match(/key (\d+)/)[1]).join() === '36,123')
+  ok('page is told control is allowed', a.buf.includes('control:on'))
+  ok('lock button', (await run('lock')).join() === 'lock' && a.buf.includes('locked'))
+  const bad = await run('click:10001:0:left:1:-', 'click:-1:0:left:1:-', 'click:1:1:middle:1:-', 'click:1:1:left:9:-', 'click:1:1:left:1:z', 'click:1', 'scroll:1:1:99999999999:1', 'scroll:1:1:-2147483648:1', 'key:power:-', 'key', 'text:c', 'text', ':', '')
+  ok('malformed commands ignored', bad.length === 0 && !a.gone && server.exitCode === null, bad)
+  const n = events().length; a.write(msg('down:100:100:1:-')); await sleep(200); a.destroy(); await sleep(400)
+  ok('button let go when the phone disappears', events().slice(n).map(e => e.split(' ')[0]).join() === '5,1,2')
+  const b = ws(port, cookie), d = ws(port, cookie); await sleep(300); b.write(msg('view:fast')); await sleep(300)
+  const m = events().length; d.write(msg('click:1:1:left:1:-')); d.write(msg('lock')); await sleep(300)
+  ok('only the viewing device can control', events().length === m)
+  await req(port, 'POST', '/logout', { 'X-Deskbuoy': 1, Cookie: cookie })
+  b.write(msg('click:1:1:left:1:-')); await sleep(300)
+  ok('no control after logout', events().length === m)
+}
+
+async function timing() {
+  const home = newHome(), { codes } = setup(home), port = 8792
+  const server = await start(port, home, { DESKBUOY_IDLE_SECONDS: 8 })
+  const [c1, c2] = [cookieOf(await login(port, password, codes[0], { 'X-Forwarded-For': '1' })), cookieOf(await login(port, password, codes[1], { 'X-Forwarded-For': '2' }))]
+  const idle = ws(port, c1), busy = ws(port, c2)
+  const t = setInterval(() => { idle.write(msg('ping:1')); busy.write(msg('active')) }, 1000)
+  const stalled = raw(port, 'GET / HT', 18000)
+  await sleep(16000); clearInterval(t)
+  ok('inactive device logged out', idle.kicked()); ok('active device stays', !busy.gone)
+  ok('stalled request dropped', (await stalled).closed)
+  const many = Array.from({ length: 80 }, () => net.connect(port, '127.0.0.1').on('error', () => {}))
+  await sleep(800); ok('connection limit', many.filter(s => !s.destroyed && !s.readableEnded).length <= 64)
+  many.forEach(s => s.destroy()); await sleep(500)
+  ok('recovers after the limit', (await req(port, 'GET', '/')).status === 200 && server.exitCode === null)
+}
+
+try { await Promise.all([basics(), viewing(), control(), timing()]) } catch (e) { failed++; console.log('FAIL', e) }
+servers.forEach(s => s.kill())
+console.log(failed ? `${failed} FAILED` : 'All checks passed')
+process.exit(failed ? 1 : 0)

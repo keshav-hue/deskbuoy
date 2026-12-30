@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Log in</title>
+<style>
+  body { margin: 0; padding: 16px; font: 16px/1.4 -apple-system, sans-serif; background: #f4f4f2; color: #1c1c1c; }
+  form { max-width: 360px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  label { display: block; margin: 12px 0 4px; }
+  input, button { box-sizing: border-box; width: 100%; padding: 12px; font: inherit; border: 1px solid #a9a9a4; border-radius: 6px; }
+  button { margin-top: 16px; background: #1f4e79; border-color: #1f4e79; color: #fff; font-weight: 600; }
+  button:disabled { opacity: 0.5; }
+  #message { min-height: 1.4em; margin: 12px 0 0; color: #a12b1d; }
+</style>
+</head>
+<body>
+<form id="form">
+  <h1>Log in</h1>
+  <label for="password">Password</label>
+  <input id="password" type="password" autocomplete="off" required>
+  <label for="code">One-time code</label>
+  <input id="code" type="text" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" required>
+  <button id="submit" type="submit">Log in</button>
+  <p id="message" role="alert"></p>
+</form>
+<script>
+// Keep this file to ES5: iOS 12 Safari cannot parse newer JavaScript.
+(function () {
+  'use strict';
+  function byId(id) { return document.getElementById(id); }
+  function done(text) { byId('message').textContent = text; byId('submit').disabled = false; }
+
+  byId('form').onsubmit = function (event) {
+    event.preventDefault();
+    byId('submit').disabled = true;
+    byId('message').textContent = '';
+    var request = new XMLHttpRequest();
+    request.open('POST', '/login');
+    request.timeout = 30000;
+    request.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+    request.setRequestHeader('X-Deskbuoy', '1');
+    request.onload = function () {
+      if (request.status === 200) { location.reload(); return; }
+      if (request.status === 401) { done('Wrong password or code. A code works only once.'); return; }
+      if (request.status === 429) { done('Too many tries. Wait ' + request.getResponseHeader('Retry-After') + ' seconds.'); return; }
+      done('Something went wrong on the Mac (' + request.status + ').');
+    };
+    request.onerror = function () { done('Cannot reach the Mac. Check the connection.'); };
+    request.ontimeout = function () { done('No answer from the Mac. The code may already be used, so try the next one.'); };
+    request.send('password=' + encodeURIComponent(byId('password').value) + '&code=' + encodeURIComponent(byId('code').value));
+  };
+}());
+</script>
+</body>
+</html>

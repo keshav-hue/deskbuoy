@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="robots" content="noindex">
+<title>Mac screen</title>
+<style>
+  html, body { height: 100%; overflow: hidden; }
+  body { margin: 0; font: 14px/1.3 -apple-system, sans-serif; background: #1b1b1b; color: #eee; }
+  #page { position: fixed; top: 0; right: 0; bottom: 0; left: 0; display: flex; flex-direction: column; }
+  .bar { display: flex; align-items: center; padding: 4px 6px; }
+  #keys { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  #status { flex: 1; min-width: 0; }
+  #status.bad { color: #ffb4a8; }
+  button { flex: none; font: inherit; padding: 8px 10px; margin-left: 6px; color: #eee; background: #3a3a3a; border: 1px solid #5a5a5a; border-radius: 6px; }
+  button.on { background: #2f6fa8; border-color: #6aa5d8; }
+  [hidden] { display: none !important; }
+  #stage { position: relative; flex: 1; overflow: hidden; background: #000; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  canvas { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+  #mark { position: absolute; width: 36px; height: 36px; margin: -20px 0 0 -20px; border: 2px solid #ff9c40; border-radius: 50%; opacity: 0; pointer-events: none; }
+  #typing { position: fixed; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; font-size: 16px; }
+</style>
+</head>
+<body>
+<input id="typing" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+<div id="page">
+  <div class="bar">
+    <span id="status">Starting…</span>
+    <button id="again" type="button" hidden>View here</button>
+    <button id="keyboard" type="button">Keys</button>
+    <button id="mode" type="button">Sharper</button>
+    <button id="logout" type="button">Log out</button>
+  </div>
+  <div id="keys" class="bar" hidden>
+    <button type="button" data-mod="c">⌘</button>
+    <button type="button" data-mod="s">⇧</button>
+    <button type="button" data-mod="o">⌥</button>
+    <button type="button" data-mod="t">⌃</button>
+    <button type="button" data-key="esc">esc</button>
+    <button type="button" data-key="tab">tab</button>
+    <button type="button" data-key="left">←</button>
+    <button type="button" data-key="right">→</button>
+    <button type="button" data-key="up">↑</button>
+    <button type="button" data-key="down">↓</button>
+    <button type="button" data-key="delete">⌫</button>
+    <button type="button" data-key="return">return</button>
+    <button type="button" id="lock">Lock Mac</button>
+  </div>
+  <div id="stage"><canvas id="screen" width="1024" height="640"></canvas><div id="mark"></div></div>
+</div>
+<script>
+// Keep this file to ES5: iOS 12 Safari cannot parse newer JavaScript.
+(function () {
+  'use strict';
+  var ws = null, retryTimer = null, retryDelay = 500, stopped = false;
+  var mode = 'fast', updates = [], drawing = false, pingMs = 0, received = 0, problem = '', viewOnly = false, noticeUntil = 0;
+  var canvas = byId('screen'), ctx = canvas.getContext('2d');
+  var PROBLEMS = {
+    permission: 'The Mac has not allowed screen recording yet.',
+    capture: 'The Mac cannot show its screen right now. Trying again…'
+  };
+
+  function byId(id) { return document.getElementById(id); }
+  function status(text, bad) { byId('status').textContent = text; byId('status').className = bad ? 'bad' : ''; }
+  function notice(text, bad) { noticeUntil = Date.now() + 5000; status(text, bad); }
+  function send(text) { if (ws && ws.readyState === 1) { ws.send(text); } }
+
+  window.onerror = function (message) { status('Page error: ' + message, true); };
+
+  function connect() {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+    if (stopped || (ws && ws.readyState < 2)) { return; }
+    var socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+    var giveUp = setTimeout(function () { socket.close(); lost(socket); }, 10000);
+    ws = socket;
+    socket.binaryType = 'arraybuffer';
+    socket.lastHeard = Date.now();
+    status('Connecting…');
+
+    socket.onopen = function () {
+      clearTimeout(giveUp);
+      if (socket !== ws) { socket.close(); return; }
+      socket.wasOpen = true;
+      socket.lastHeard = Date.now();
+      retryDelay = 500;
+      problem = '';
+      viewOnly = false;
+      status('Connected. Waiting for the screen…');
+      send('view:' + mode);
+      send('ping:' + Date.now());
+    };
+    socket.onmessage = function (event) {
+      if (socket !== ws) { return; }
+      socket.lastHeard = Date.now();
+      if (typeof event.data !== 'string') {
+        problem = '';
+        updates.push({ socket: socket, data: event.data });
+        drawNext();
+      } else if (event.data.indexOf('ping:') === 0) {
+        pingMs = Date.now() - Number(event.data.slice(5));
+      } else if (event.data.indexOf('control:') === 0) {
+        viewOnly = event.data === 'control:off';
+      } else if (event.data === 'locked') {
+        notice('The Mac is locked.');
+      } else if (event.data === 'lockfailed') {
+        notice('The Mac did NOT lock. Try again.', true);
+      } else if (event.data.indexOf('problem:') === 0) {
+        problem = PROBLEMS[event.data.slice(8)] || 'Problem on the Mac.';
+        status(problem, true);
+      }
+    };
+    socket.onclose = function (event) {
+      clearTimeout(giveUp);
+      if (event.code === 4001) { location.reload(); return; }
+      if (event.code === 4002 && socket === ws) {
+        ws = null;
+        stopped = true;
+        status('Opened somewhere else.', true);
+        byId('again').hidden = false;
+        return;
+      }
+      lost(socket);
+    };
+  }
+
+  function lost(socket) {
+    if (socket !== ws) { return; }
+    ws = null;
+    updates = [];
+    status(socket.wasOpen ? 'Connection lost. Reconnecting…' : 'Cannot reach the Mac. Trying again…', true);
+    if (!socket.wasOpen) { checkLogin(); }
+    retryTimer = setTimeout(connect, retryDelay);
+    retryDelay = Math.min(retryDelay * 2, 8000);
+  }
+
+  // A refused connection may just mean the login ended, for example after the Mac's server restarted.
+  function checkLogin() {
+    var request = new XMLHttpRequest();
+    request.open('GET', '/session');
+    request.onload = function () { if (request.status === 401) { location.reload(); } };
+    request.send();
+  }
+
+  // Updates are drawn strictly in order, so an older part can never cover a newer one.
+  function drawNext() {
+    if (drawing || !updates.length) { return; }
+    drawing = true;
+    var update = updates.shift(), view = new DataView(update.data);
+    var width = view.getUint16(0), height = view.getUint16(2), count = view.getUint8(4), at = 5;
+    var parts = [], left = count, i;
+
+    function loaded() {
+      left -= 1;
+      if (left > 0) { return; }
+      if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; place(); }
+      parts.forEach(function (part) {
+        if (part.image.width) { ctx.drawImage(part.image, part.x, part.y, part.w, part.h); }
+        URL.revokeObjectURL(part.image.src);
+      });
+      received += update.data.byteLength;
+      drawing = false;
+      if (update.socket === ws) { send('ready'); }
+      drawNext();
+    }
+
+    for (i = 0; i < count; i += 1) {
+      var size = view.getUint32(at + 8);
+      var part = { x: view.getUint16(at), y: view.getUint16(at + 2), w: view.getUint16(at + 4), h: view.getUint16(at + 6), image: new Image() };
+      part.image.onload = loaded;
+      part.image.onerror = loaded;
+      parts.push(part);
+      part.image.src = URL.createObjectURL(new Blob([new Uint8Array(update.data, at + 12, size)], { type: 'image/jpeg' }));
+      at += 12 + size;
+    }
+    if (!count) { left = 1; loaded(); }
+  }
+
+  setInterval(function () {
+    if (!ws || ws.readyState !== 1) { return; }
+    if (Date.now() - ws.lastHeard > 12000) { var dead = ws; dead.close(); lost(dead); return; }
+    send('ping:' + Date.now());
+    if (viewOnly && !problem && Date.now() > noticeUntil) { status('View only: allow Deskbuoy on the Mac under System & App Protection Override.', true); return; }
+    if (!problem && received && Date.now() > noticeUntil) { status('Live · ' + pingMs + ' ms · ' + (received / 1e6).toFixed(1) + ' MB used'); }
+  }, 2000);
+
+  byId('mode').onclick = function () {
+    mode = mode === 'fast' ? 'sharp' : 'fast';
+    byId('mode').textContent = mode === 'fast' ? 'Sharper' : 'Faster';
+    send('view:' + mode);
+  };
+  byId('again').onclick = function () { stopped = false; byId('again').hidden = true; connect(); };
+  byId('logout').onclick = function () {
+    var request = new XMLHttpRequest();
+    request.open('POST', '/logout');
+    request.setRequestHeader('X-Deskbuoy', '1');
+    request.onload = function () { location.reload(); };
+    request.onerror = function () { status('Could not log out. Check the connection and try again.', true); };
+    request.send();
+  };
+
+  // Tell the Mac someone is really using the page, at most every 10 seconds.
+  var lastActive = 0;
+  function active() {
+    if (Date.now() - lastActive > 10000) { lastActive = Date.now(); send('active'); }
+  }
+  document.addEventListener('touchstart', active);
+  document.addEventListener('mousedown', active);
+  document.addEventListener('keydown', active);
+
+  // ---- Where the screen sits on the page. zoom 1 fits it all; more is closer.
+  var stage = byId('stage'), zoom = 1, panX = 0, panY = 0;
+
+  function fit() { return Math.min(stage.clientWidth / canvas.width, stage.clientHeight / canvas.height); }
+
+  function place() {
+    var scale = fit() * zoom, width = canvas.width * scale, height = canvas.height * scale;
+    panX = width <= stage.clientWidth ? (stage.clientWidth - width) / 2 : Math.max(stage.clientWidth - width, Math.min(0, panX));
+    panY = height <= stage.clientHeight ? 0 : Math.max(stage.clientHeight - height, Math.min(0, panY));
+    canvas.style.transform = 'translate(' + panX + 'px,' + panY + 'px) scale(' + scale + ')';
+  }
+
+  function position(touch) {
+    var box = stage.getBoundingClientRect(), scale = fit() * zoom;
+    var x = (touch.clientX - box.left - panX) / (canvas.width * scale);
+    var y = (touch.clientY - box.top - panY) / (canvas.height * scale);
+    return { x: touch.clientX, y: touch.clientY, inside: x >= 0 && x <= 1 && y >= 0 && y <= 1,
+      at: Math.round(Math.max(0, Math.min(1, x)) * 10000) + ':' + Math.round(Math.max(0, Math.min(1, y)) * 10000) };
+  }
+
+  function mark(spot) {
+    var box = stage.getBoundingClientRect(), style = byId('mark').style;
+    style.transition = 'none';
+    style.left = (spot.x - box.left) + 'px';
+    style.top = (spot.y - box.top) + 'px';
+    style.opacity = 1;
+    setTimeout(function () { style.transition = 'opacity 0.5s'; style.opacity = 0; }, 150);
+  }
+
+  // ---- Modifier keys stay on for one key or click.
+  var mods = {};
+  function takeMods(extra) {
+    var text = '';
+    ['c', 's', 'o', 't'].forEach(function (m) { if (mods[m] || (extra && extra.indexOf(m) >= 0)) { text += m; } });
+    mods = {};
+    showMods();
+    return text || '-';
+  }
+  function showMods() {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-mod]'), function (button) {
+      button.className = mods[button.getAttribute('data-mod')] ? 'on' : '';
+    });
+  }
+
+  // ---- Touch: tap clicks, hold then lift right-clicks, hold then move drags,
+  //      one finger scrolls, two fingers zoom and move the view.
+  var touch = null, pinch = null, lastTap = { time: 0, count: 0, x: 0, y: 0 };
+
+  function tapCount(spot) {
+    var near = Date.now() - lastTap.time < 400 && Math.abs(spot.x - lastTap.x) < 25 && Math.abs(spot.y - lastTap.y) < 25;
+    // Repeat taps use the first spot, so a double tap is a real double click.
+    lastTap = { time: Date.now(), count: near ? lastTap.count % 3 + 1 : 1,
+      x: near ? lastTap.x : spot.x, y: near ? lastTap.y : spot.y, at: near ? lastTap.at : spot.at };
+    return lastTap.count;
+  }
+
+  function twoFingers(list) {
+    var box = stage.getBoundingClientRect();
+    return { x: (list[0].clientX + list[1].clientX) / 2 - box.left, y: (list[0].clientY + list[1].clientY) / 2 - box.top,
+      size: Math.max(20, Math.sqrt(Math.pow(list[0].clientX - list[1].clientX, 2) + Math.pow(list[0].clientY - list[1].clientY, 2))) };
+  }
+
+  function endTouch() {
+    if (!touch) { return; }
+    clearTimeout(touch.timer);
+    if (touch.state === 'drag') { flush(); send('up:' + touch.last.at); }
+    touch = null;
+  }
+
+  // Moves are grouped, at most 20 a second, to keep up on a slow link.
+  var move = null, moveTimer = null;
+  function flush() {
+    clearTimeout(moveTimer);
+    moveTimer = null;
+    if (!move) { return; }
+    if (move.drag) { send('drag:' + move.drag); } else {
+      var dx = Math.round(move.dx), dy = Math.round(move.dy);
+      if (dx || dy) { send('scroll:' + move.at + ':' + dx + ':' + dy); }
+    }
+    move = null;
+  }
+  function later() { if (!moveTimer) { moveTimer = setTimeout(flush, 50); } }
+  function scroll(at, dx, dy) {
+    if (!move) { move = { at: at, dx: 0, dy: 0 }; }
+    move.dx = Math.max(-4000, Math.min(4000, move.dx + dx));
+    move.dy = Math.max(-4000, Math.min(4000, move.dy + dy));
+    later();
+  }
+
+  stage.addEventListener('touchstart', function (event) {
+    event.preventDefault();
+    active();
+    if (event.touches.length === 2) {
+      endTouch();
+      pinch = twoFingers(event.touches);
+      return;
+    }
+    if (event.touches.length !== 1 || pinch) { return; }
+    var spot = position(event.touches[0]);
+    if (!spot.inside) { return; }
+    touch = { state: 'tap', start: spot, last: spot };
+    touch.timer = setTimeout(function () {
+      if (touch && touch.state === 'tap') { touch.state = 'held'; mark(touch.start); }
+    }, 500);
+  }, { passive: false });
+
+  stage.addEventListener('touchmove', function (event) {
+    event.preventDefault();
+    if (pinch && event.touches.length === 2) {
+      var now = twoFingers(event.touches), next = Math.max(1, Math.min(6, zoom * now.size / pinch.size));
+      panX = now.x - (pinch.x - panX) * next / zoom;
+      panY = now.y - (pinch.y - panY) * next / zoom;
+      zoom = next;
+      pinch = now;
+      place();
+      return;
+    }
+    if (!touch || event.touches.length !== 1) { return; }
+    var spot = position(event.touches[0]);
+    if ((touch.state === 'tap' || touch.state === 'held') && Math.abs(spot.x - touch.start.x) + Math.abs(spot.y - touch.start.y) > 10) {
+      clearTimeout(touch.timer);
+      if (touch.state === 'held') { touch.state = 'drag'; send('down:' + touch.start.at + ':1:' + takeMods()); } else { touch.state = 'scroll'; }
+    }
+    if (touch.state === 'drag') { move = { drag: spot.at }; later(); }
+    if (touch.state === 'scroll') {
+      // About 1440 screen points across, so the page follows the finger.
+      var points = 1440 / (canvas.width * fit() * zoom);
+      scroll(touch.start.at, (spot.x - touch.last.x) * points, (spot.y - touch.last.y) * points);
+    }
+    if (touch.state === 'drag' || touch.state === 'scroll') { touch.last = spot; }
+  }, { passive: false });
+
+  stage.addEventListener('touchend', function (event) {
+    event.preventDefault();
+    if (event.touches.length === 0) { pinch = null; }
+    if (!touch) { return; }
+    if (touch.state === 'tap') {
+      var count = tapCount(touch.start);
+      send('click:' + lastTap.at + ':left:' + count + ':' + takeMods());
+      mark(touch.start);
+    } else if (touch.state === 'held') {
+      send('click:' + touch.start.at + ':right:1:' + takeMods());
+    }
+    endTouch();
+  }, { passive: false });
+  stage.addEventListener('touchcancel', function () { pinch = null; endTouch(); });
+  // Stop Safari zooming the whole page.
+  document.addEventListener('gesturestart', function (event) { event.preventDefault(); });
+
+  // ---- Mouse, for when this is opened on a computer.
+  var mouseDown = false;
+  stage.addEventListener('mousedown', function (event) {
+    var spot = position(event);
+    event.preventDefault();
+    if (typing.focus) { typing.focus(); }
+    // Control-click arrives again as a right click.
+    if (event.button !== 0 || event.ctrlKey || !spot.inside) { return; }
+    mouseDown = true;
+    send('down:' + spot.at + ':' + Math.max(1, Math.min(3, event.detail || 1)) + ':' + takeMods(held(event)));
+  });
+  window.addEventListener('mousemove', function (event) {
+    if (mouseDown) { move = { drag: position(event).at }; later(); }
+  });
+  window.addEventListener('mouseup', function (event) {
+    if (mouseDown) { mouseDown = false; flush(); send('up:' + position(event).at); }
+  });
+  stage.addEventListener('contextmenu', function (event) {
+    event.preventDefault();
+    var spot = position(event);
+    if (spot.inside) { send('click:' + spot.at + ':right:1:' + takeMods()); }
+  });
+  stage.addEventListener('wheel', function (event) {
+    event.preventDefault();
+    var spot = position(event);
+    if (spot.inside) { scroll(spot.at, -event.deltaX, -event.deltaY); }
+  }, { passive: false });
+  function held(event) {
+    return (event.metaKey ? 'c' : '') + (event.shiftKey ? 's' : '') + (event.altKey ? 'o' : '') + (event.ctrlKey ? 't' : '');
+  }
+
+  // ---- Keyboard. A hidden box holds two spaces: more text means typing, less means delete.
+  var typing = byId('typing'), REST = '  ', composing = false;
+  var KEYS = { Enter: 'return', Tab: 'tab', Escape: 'esc', ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up',
+    ArrowDown: 'down', Home: 'home', End: 'end', PageUp: 'pageup', PageDown: 'pagedown', Delete: 'forwarddelete' };
+
+  function rest() { typing.value = REST; typing.setSelectionRange(2, 2); }
+  function typed() {
+    var value = typing.value;
+    if (composing) { return; }
+    if (value.length < REST.length) { send('key:delete:' + takeMods()); }
+    if (value.length > REST.length) {
+      // The iPhone turns straight quotes into curly ones, which would break passwords.
+      var text = value.slice(REST.length).replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').slice(0, 500);
+      send('text:' + takeMods() + ':' + text);
+    }
+    rest();
+  }
+  typing.addEventListener('input', typed);
+  typing.addEventListener('compositionstart', function () { composing = true; });
+  typing.addEventListener('compositionend', function () { composing = false; typed(); });
+  typing.addEventListener('keydown', function (event) {
+    active();
+    if (KEYS[event.key]) {
+      event.preventDefault();
+      send('key:' + KEYS[event.key] + ':' + takeMods(held(event)));
+    } else if ((event.metaKey || event.ctrlKey) && event.key.length === 1) {
+      event.preventDefault();
+      send('text:' + takeMods(held(event)) + ':' + event.key.toLowerCase());
+    }
+  });
+  typing.addEventListener('focus', function () { rest(); setTimeout(function () { window.scrollTo(0, 0); layout(); }, 300); });
+
+  byId('keyboard').onclick = function () {
+    var open = byId('keys').hidden;
+    byId('keys').hidden = !open;
+    byId('keyboard').className = open ? 'on' : '';
+    if (open) { typing.focus(); } else { typing.blur(); mods = {}; showMods(); }
+    layout();
+  };
+  Array.prototype.forEach.call(document.querySelectorAll('#keys button'), function (button) {
+    // Keep the iPhone keyboard open while these are used.
+    button.addEventListener('mousedown', function (event) { event.preventDefault(); });
+    button.onclick = function () {
+      var mod = button.getAttribute('data-mod'), key = button.getAttribute('data-key');
+      if (mod) { mods[mod] = !mods[mod]; showMods(); }
+      if (key) { send('key:' + key + ':' + takeMods()); }
+    };
+  });
+  byId('lock').onclick = function () { mods = {}; showMods(); notice('Locking…'); send('lock'); };
+
+  function layout() { place(); }
+  window.addEventListener('resize', layout);
+  window.addEventListener('orientationchange', function () { setTimeout(layout, 300); });
+  layout();
+
+  // Safari pauses pages in the background, so reconnect at once when the page comes back.
+  function wake() { if (!document.hidden && !ws) { retryDelay = 500; connect(); } }
+  document.addEventListener('visibilitychange', wake);
+  window.addEventListener('online', wake);
+  window.addEventListener('pageshow', wake);
+
+  connect();
+}());
+</script>
+</body>
+</html>

@@ -1,0 +1,34 @@
+# Pushing a tag such as v0.1.0 builds the download and attaches it to a release.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: link/go.mod
+          cache-dependency-path: link/go.sum
+      - name: The tag must match VERSION
+        run: test "$GITHUB_REF_NAME" = "v$(cat VERSION)"
+      - run: swift build -c release --package-path host
+      - run: node scripts/check.mjs
+      - run: go test ./...
+        working-directory: link
+      - run: scripts/package.sh
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          ditto -c -k --keepParent Deskbuoy.app Deskbuoy.zip
+          shasum -a 256 Deskbuoy.zip | tee Deskbuoy.zip.sha256
+          gh release create "$GITHUB_REF_NAME" Deskbuoy.zip Deskbuoy.zip.sha256 --draft \
+            --title "Deskbuoy $GITHUB_REF_NAME" \
+            --notes "Apple Silicon, macOS 14 or later. Not notarized: see Install in the README. SHA-256: $(cut -d' ' -f1 Deskbuoy.zip.sha256)"

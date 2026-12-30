@@ -1,0 +1,124 @@
+import AppKit
+import CoreMedia
+import ScreenCaptureKit
+
+/// One picture of the screen: tightly packed BGRA pixels.
+struct Picture {
+    let width: Int
+    let height: Int
+    let pixels: Data
+}
+
+enum SourceProblem: String { case permission, capture }
+
+protocol FrameSource: AnyObject {
+    var onPicture: ((Picture) -> Void)? { get set }
+    var onProblem: ((SourceProblem) -> Void)? { get set }
+    func start(width: Int)
+    func stop()
+}
+
+/// The real screen. Captures only between start and stop. Used on `queue` only.
+final class ScreenSource: NSObject, FrameSource, SCStreamOutput, SCStreamDelegate {
+    var onPicture: ((Picture) -> Void)?
+    var onProblem: ((SourceProblem) -> Void)?
+    private let queue: DispatchQueue
+    private var stream: SCStream?
+    private var run = 0
+    private var wantedWidth: Int?
+    private var gotPicture = false
+
+    init(queue: DispatchQueue) { self.queue = queue }
+
+    func start(width: Int) {
+        stop()
+        wantedWidth = width
+        guard CGPreflightScreenCaptureAccess() else {
+            onProblem?(.permission)
+            return retry(run)
+        }
+        let current = run
+        SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { [weak self] content, error in
+            self?.queue.async { self?.begin(content, error, width: width, run: current) }
+        }
+    }
+
+    func stop() {
+        run += 1
+        wantedWidth = nil
+        stream?.stopCapture { _ in }
+        stream = nil
+    }
+
+    private func begin(_ content: SCShareableContent?, _ error: Error?, width: Int, run current: Int) {
+        guard current == run else { return }
+        let main = CGMainDisplayID()
+        guard let display = content?.displays.first(where: { $0.displayID == main }) ?? content?.displays.first,
+              display.width > 0 else {
+            return failed("no display available\(error.map { ": \($0.localizedDescription)" } ?? "")", current)
+        }
+        let config = SCStreamConfiguration()
+        config.width = width
+        config.height = width * display.height / display.width / 2 * 2
+        config.pixelFormat = kCVPixelFormatType_32BGRA
+        config.colorSpaceName = CGColorSpace.sRGB
+        config.minimumFrameInterval = CMTime(value: 1, timescale: 10)
+        config.queueDepth = 3
+        config.showsCursor = true
+
+        let new = SCStream(filter: SCContentFilter(display: display, excludingWindows: []), configuration: config, delegate: self)
+        do { try new.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue) } catch {
+            return failed(error.localizedDescription, current)
+        }
+        stream = new
+        gotPicture = false
+        queue.asyncAfter(deadline: .now() + 6) { [weak self] in
+            guard let self, current == self.run, !self.gotPicture, self.stream === new else { return }
+            new.stopCapture { _ in }
+            self.failed("no picture arrived", current)
+        }
+        new.startCapture { [weak self] error in
+            guard let error else { return }
+            self?.queue.async { self?.failed(error.localizedDescription, current) }
+        }
+    }
+
+    private func failed(_ reason: String, _ current: Int) {
+        guard current == run else { return }
+        log("Screen capture problem: \(reason)")
+        stream = nil
+        onProblem?(.capture)
+        retry(current)
+    }
+
+    private func retry(_ current: Int) {
+        queue.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, current == self.run, let width = self.wantedWidth else { return }
+            self.start(width: width)
+        }
+    }
+
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        queue.async { [self] in
+            if stream === self.stream { failed(error.localizedDescription, run) }
+        }
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard stream === self.stream, type == .screen,
+              let info = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+              let status = info.first?[.status] as? Int, status == SCFrameStatus.complete.rawValue,
+              let image = CMSampleBufferGetImageBuffer(sample) else { return }
+        CVPixelBufferLockBaseAddress(image, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(image, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(image) else { return }
+        let width = CVPixelBufferGetWidth(image), height = CVPixelBufferGetHeight(image)
+        let stride = CVPixelBufferGetBytesPerRow(image)
+        var pixels = Data(count: width * height * 4)
+        pixels.withUnsafeMutableBytes { out in
+            for y in 0..<height { memcpy(out.baseAddress! + y * width * 4, base + y * stride, width * 4) }
+        }
+        gotPicture = true
+        onPicture?(Picture(width: width, height: height, pixels: pixels))
+    }
+}
