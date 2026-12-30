@@ -71,10 +71,14 @@ func PickFile(title string) string {
 		}
 	}()
 	path := make([]uint16, 32<<10)
+	var start *uint16 // Windows shows the last used folder if this is missing
+	if documents, err := windows.KnownFolderPath(windows.FOLDERID_Documents, 0); err == nil {
+		start, _ = windows.UTF16PtrFromString(documents)
+	}
 	all, _ := windows.UTF16FromString("All files")
 	filter := append(append(all, '*', '.', '*', 0), 0)
 	const mustExist, keepFolder, hideReadOnly, explorer = 0x1000 | 0x800, 0x8, 0x4, 0x80000
-	o := openFile{Filter: &filter[0], File: &path[0], MaxFile: uint32(len(path)), Title: text, Flags: mustExist | keepFolder | hideReadOnly | explorer}
+	o := openFile{Filter: &filter[0], File: &path[0], MaxFile: uint32(len(path)), Title: text, InitialFolder: start, Flags: mustExist | keepFolder | hideReadOnly | explorer}
 	o.Size = uint32(unsafe.Sizeof(o))
 	if ok, _, _ := openFileName.Call(uintptr(unsafe.Pointer(&o))); ok == 0 {
 		return ""

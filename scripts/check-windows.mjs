@@ -158,14 +158,21 @@ fs.writeFileSync(home + '/settings.json', '{"linkOn":true,"setupDone":true,"file
 const sent = await send('Bild ä.bin', content)
 ok('file arrives and is marked as a download', sent.status === 200 && fs.readFileSync(inbox + '/Bild ä.bin').equals(content) && fs.readFileSync(inbox + '/Bild ä.bin:Zone.Identifier', 'utf8').includes('ZoneId=3'), sent.status)
 ok('nothing is replaced', await (await send('Bild ä.bin', Buffer.from('x'))).text() === 'Bild ä 2.bin')
-ws.send('filepick'); await sleep(4000)
 const shot = name => { if (pictures) shell(`Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save('${path.resolve(pictures)}\\${name}.png')`) }
-shot('picker-1')
-ws.send('text:-:' + inbox + '\\Bild ä.bin'); await sleep(1500); shot('picker-2'); ws.send('key:return:-')
-await until(() => messages.some(m => m.startsWith('file:'))); shot('picker-3')
-const offer = (messages.find(m => m.startsWith('file:')) || '').split(':')
-const got = offer[1] === 'ready' ? Buffer.from(await (await fetch(base + '/download/' + offer[2])).arrayBuffer()) : Buffer.alloc(0)
-ok('file chosen in the window is sent', got.equals(content), offer.slice(0, 2).join(':') + ' ' + got.length)
+// Waits until the window for choosing a file is really in front, and says how long that took.
+const front = () => shell(`Add-Type -Namespace U -Name F -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr w, System.Text.StringBuilder t, int n); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();'; $s = [Diagnostics.Stopwatch]::StartNew(); $t = New-Object System.Text.StringBuilder 200; while ($s.Elapsed.TotalSeconds -lt 20) { [U.F]::GetWindowText([U.F]::GetForegroundWindow(), $t, 200) | Out-Null; if ($t.ToString() -like 'Choose a file*') { "$([int]$s.ElapsedMilliseconds) ms"; exit }; Start-Sleep -Milliseconds 50 }; "never, but: $t"`)
+for (let round = 1; round <= 3; round++) {
+  const seen = messages.length, asked = Date.now()
+  ws.send('filepick')
+  const opened = front(), total = Date.now() - asked
+  await sleep(500)
+  ws.send('text:-:' + inbox + '\\Bild ä.bin'); await sleep(1000); shot('picker-' + round); ws.send('key:return:-')
+  const answer = () => messages.slice(seen).find(m => m.startsWith('file:'))
+  await until(() => !!answer())
+  const offer = (answer() || '').split(':')
+  const got = offer[1] === 'ready' ? Buffer.from(await (await fetch(base + '/download/' + offer[2])).arrayBuffer()) : Buffer.alloc(0)
+  ok('file chosen in the window is sent, round ' + round, got.equals(content), `in front: ${opened.endsWith(' ms') ? 'after at most ' + total + ' ms' : opened}`)
+}
 if (process.env.CI) {
   // Locks the machine, so never on a PC someone uses.
   ws.send('lock')
